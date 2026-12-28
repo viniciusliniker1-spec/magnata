@@ -1,0 +1,31 @@
+{
+  "id": "./",
+  "name": "Magnata Imobiliário",
+  "short_name": "Magnata",
+  "description": "Jogo de tabuleiro 3D: compre cartões-postais do Brasil, construa, negocie e vire o magnata. Sozinho ou com amigos.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#8fdcec",
+  "theme_color": "#4db8ea",
+  "categories": ["games", "entertainment"],
+  "launch_handler": {"client_mode": "navigate-existing"},
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Nova partida", "url": "./?ir=nova", "icons": [{"src": "icons/icon-192.png", "sizes": "192x192"}]},
+    {"name": "Duelo 1x1", "url": "./?ir=duelo", "icons": [{"src": "icons/icon-192.png", "sizes": "192x192"}]},
+    {"name": "Jogar online", "url": "./?ir=online", "icons": [{"src": "icons/icon-192.png", "sizes": "192x192"}]}
+  ],
+  "screenshots": [
+    {"src": "capturas/celular-1.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Tela inicial"},
+    {"src": "capturas/celular-2.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Partida em andamento"},
+    {"src": "capturas/larga.jpg", "sizes": "1280x720", "type": "image/jpeg", "form_factor": "wide", "label": "Tabuleiro no computador"}
+  ]
+}

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Magnata Imobiliário</title>
+<meta name="description" content="Jogo de tabuleiro 3D brasileiro: compre cartões-postais, construa, negocie e vire o magnata.">
+<meta property="og:title" content="Magnata Imobiliário"><meta property="og:description" content="Compre o Brasil inteiro, um cartão-postal de cada vez. Jogo de tabuleiro 3D, sozinho ou com amigos."><meta property="og:image" content="https://viniciusliniker1-spec.github.io/magnata/capturas/larga.jpg">
+<meta name="theme-color" content="#4db8ea">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Magnata">
+<link rel="preload" href="fonts/paytone-one-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="lib/three.module.min.js">
+</head>
+<body class="title">
+<canvas id="world" aria-label="Tabuleiro em 3D"></canvas>
+<div id="fx" aria-hidden="true"></div>
+
+<section id="home">
+  <h1>Magnata<span>Imobiliário</span></h1>
+  <p>Compre o Brasil inteiro. Um cartão-postal de cada vez.</p>
+  <div class="hb"><button class="btn big main" id="resume" hidden>Continuar partida</button><button class="btn big main" id="play">Nova partida</button><div class="hb2"><button class="btn big" id="duel">Duelo 1x1</button><button class="btn big" id="onl">Online</button></div><button class="btn big" id="rulesBtn">Como jogar</button><button id="instalar" hidden>Instalar o app no aparelho</button></div>
+</section>
+
+<header id="bar"><span id="round"></span><button id="camBtn" aria-label="Trocar câmera"></button><button id="soundBtn"></button><button id="menuBtn" aria-label="Menu"></button></header>
+<div id="players"></div>
+<div id="info"><div id="ev" hidden></div><div id="pot" hidden></div></div>
+<div id="toasts" role="status"></div>
+<div id="cardx" hidden></div>
+<section id="dock">
+  <div class="turn"><div id="who"></div><span id="dres" hidden></span><p id="msg"></p></div>
+  <div id="actions"></div>
+  <div id="auc" hidden></div>
+  <nav class="tools"><button class="btn sm" id="tradeBtn">Negociar</button><button class="btn sm" id="propBtn">Imóveis</button><button class="btn sm" id="logBtn">Diário</button><button class="btn sm" id="emoBtn" hidden>Falar</button></nav>
+</section>
+<aside id="side"><h2>Diário</h2><div class="log" id="log"></div></aside>
+<button id="nova" class="btn main" hidden>Nova versão pronta. Atualizar</button>
+<div id="boot">Montando a ilha…</div>
+<script type="module" src="js/game.js"></script>
+</body>
+</html>

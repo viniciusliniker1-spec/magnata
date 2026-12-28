@@ -1,0 +1,46 @@
+# Magnata Imobiliário
+
+Jogo de tabuleiro 3D em português: compre cartões-postais do Brasil, construa, negocie e leve os rivais à falência.
+É um app web instalável (PWA): funciona no celular e no computador, em tela cheia e sem internet.
+
+**Jogar:** https://viniciusliniker1-spec.github.io/magnata/
+
+![Partida em andamento](capturas/larga.jpg)
+
+## Modos
+
+- **Partida clássica:** de 2 a 4 jogadores, entre pessoas no mesmo aparelho e robôs.
+- **Duelo 1x1:** partida curta com escolha inicial de imóveis e golpes de uso único.
+- **Online:** crie uma mesa e mande o link ou o código de 6 caracteres. Ninguém precisa de conta.
+
+## Instalar
+
+- **Android e computador (Chrome ou Edge):** toque em "Instalar o app no aparelho" na tela inicial.
+- **iPhone e iPad (Safari):** Compartilhar, depois Adicionar à Tela de Início.
+
+## Como funciona
+
+Não há etapa de build: são arquivos estáticos, servidos direto da raiz.
+
+| Arquivo | Função |
+| --- | --- |
+| `js/game.js` | Regras, turnos, robôs, negociação, interface e mesa online |
+| `js/world.js`, `js/models.js` | Tabuleiro, câmera, efeitos e miniaturas em 3D (Three.js, em `lib/`) |
+| `js/data.js` | Casas, cartas e eventos |
+| `js/link.js` | Conexão das mesas online |
+| `js/app.js`, `sw.js` | Instalação, uso offline e atualização |
+
+**Atualizações:** o app compara seus arquivos com os do site e avisa quando há versão nova. Não é preciso mudar número de versão.
+Ao criar um arquivo novo no jogo, inclua-o na lista `FILES` de `sw.js`.
+
+**Online:** a partida roda no aparelho de quem criou a mesa, que precisa ficar com o jogo aberto. As mensagens passam cifradas
+por servidores MQTT públicos e gratuitos (EMQX, HiveMQ e Mosquitto), sem garantia de disponibilidade.
+Para usar um servidor próprio, troque os endereços em `SERVERS`, em `js/link.js`.
+
+## Rodar no computador
+
+```
+python3 -m http.server 8000
+```
+
+Abra http://localhost:8000.
