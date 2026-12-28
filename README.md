@@ -9,9 +9,13 @@ Jogo de tabuleiro 3D em português: compre cartões-postais do Brasil, construa,
 
 ## Modos
 
-- **Partida clássica:** de 2 a 4 jogadores, entre pessoas no mesmo aparelho e robôs.
+- **Partida clássica:** de 2 a 6 jogadores, entre pessoas no mesmo aparelho e robôs, num mapa de 56 casas com 43 opções de compra.
 - **Duelo 1x1:** partida curta com escolha inicial de imóveis e golpes de uso único.
-- **Online:** crie uma mesa e mande o link ou o código de 6 caracteres. Ninguém precisa de conta.
+- **Online:** até 6 pessoas. Crie uma mesa e mande o link ou o código de 6 caracteres. Ninguém precisa de conta.
+
+## Recursos
+
+Leilão, negociação com contraproposta, metrô, roleta, empréstimo no banco, bolsa de valores, metas da partida e eventos a cada rodada.
 
 ## Instalar
 

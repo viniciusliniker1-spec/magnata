@@ -1,12 +1,12 @@
 /* Magnata Imobiliário: regras, turnos, adversários e interface. O 3D fica em world.js. */
-import {GROUPS, COLORS, LIGHT, BOARD, BUILD_NAMES, buildName, EVENTS, CHANCE, CHEST} from "./data.js";
+import {GROUPS, COLORS, LIGHT, BOARD, BUILD_NAMES, buildName, EVENTS, CHANCE, CHEST, N, JAIL, START_PAY, RAILS, UTILS, METROS, FROM40} from "./data.js";
 import * as World0 from "./world.js";
 import {PIECES, PIECE_NAME} from "./models.js";
 import * as Link from "./link.js";
 import * as App from "./app.js";
 
 /* ============================ UTILITÁRIOS ============================ */
-const PCOLORS = ["#ff5a3c","#1c9fd8","#8b5cd6","#1f9d57"], BOT_NAMES = ["Rafa","Lúcia","Otávio","Bia"];
+const PCOLORS = ["#ff5a3c","#1c9fd8","#8b5cd6","#1f9d57","#d6308a","#a86b00"], BOT_NAMES = ["Rafa","Lúcia","Otávio","Bia","Caio","Dora"], MAXP = 6;
 const LEVELS = {easy:{reserve:250,label:"Fácil"}, normal:{reserve:120,label:"Normal"}, hard:{reserve:50,label:"Difícil"}};
 const OLD_PIECE = {"🎩":"cartola","🚗":"fusca","🐶":"cachorro","🚢":"barco","👑":"coroa","🐈":"gato"};
 const $ = id => document.getElementById(id);
@@ -21,7 +21,7 @@ const lsSet = (k,v) => { try{ localStorage.setItem(k,v); }catch(e){} };
 const lsDel = k => { try{ localStorage.removeItem(k); }catch(e){} };
 const PATHS = {
   dice:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01" stroke-width="3"/>',
-  trade:'<path d="M4 8h14l-4-4M20 16H6l4 4"/>', home:'<path d="M3 21V10l7-5 7 5v11zM17 21h4V8l-4-3M8 21v-5h4v5"/>', log:'<path d="M5 4h14v16H5zM9 9h6M9 13h6"/>',
+  trade:'<path d="M4 8h14l-4-4M20 16H6l4 4"/>', home:'<path d="M3 21V10l7-5 7 5v11zM17 21h4V8l-4-3M8 21v-5h4v5"/>', bank:'<path d="M3 10 12 4l9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/>', log:'<path d="M5 4h14v16H5zM9 9h6M9 13h6"/>',
   sound:'<path d="M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6"/>', mute:'<path d="M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6"/>', menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
   cam:'<path d="M3 7h12v10H3zM15 11l6-3v8l-6-3"/>', jail:'<path d="M4 4h16v16H4zM9 4v16M15 4v16"/>', card:'<path d="M4 6h16v12H4zM8 12h8"/>', x:'<path d="M6 6l12 12M18 6 6 18"/>', star:'<path d="m12 3 2.700 5.800 6.300.7-4.700 4.300 1.300 6.200-5.600-3.200L6.400 20l1.300-6.200L3 9.500l6.300-.7z"/>'
 };
@@ -33,14 +33,16 @@ if(!S.slots){ // primeira vez ou configuração da versão antiga
   const mine = OLD_PIECE[S.piece]||"cartola", rest = PIECES.filter(p => p !== mine), n = S.bots == null ? 3 : S.bots;
   S.slots = [0,1,2,3].map(i => ({type:i===0?"human":i<=n?"bot":"off", name:i===0?(S.name||"Você"):BOT_NAMES[i-1], piece:i===0?mine:rest[i-1]}));
 }
+while(S.slots.length < MAXP){ const i = S.slots.length, u = S.slots.map(s => s.piece), n = S.slots.map(s => s.name); S.slots.push({type:"off",name:BOT_NAMES.find(x => !n.includes(x)),piece:PIECES.find(x => !u.includes(x))}); } // de 4 para 6 lugares
 let G = null, viewer = 0;
 /* O mundo 3D, com um espião: na mesa online, cada movimento também vai para os outros aparelhos */
 const World = {...World0, roll:(a,b,f) => { ev("r",a,b); return World0.roll(a,b,f); }, hop:(i,p,ms) => { ev("h",i,p,ms); return World0.hop(i,p,ms); }, fly:(i,p,c) => { ev("y",i,p); return World0.fly(i,p,c); }, landFx:(i,c) => { ev("L",i); World0.landFx(i,c); }, beam:(i,c) => { ev("b",i,PCOLORS.indexOf(c)); World0.beam(i,c); },
   coins:(i,n) => { ev("c",i,n); World0.coins(i,n); }, transfer:(a,b,n) => { ev("x",a,b,Math.round(n||8)); World0.transfer(a,b,n); }, shake:v => { ev("k"); World0.shake(v); }};
 const loc = p => p.human && !p.remote; // pessoa neste aparelho
 let redraw = null;
+const PACE = {normal:1,fast:.5,turbo:.22};
 /* Espera que cancela se outra partida começou e pausa enquanto há janela aberta */
-async function T(ms){ const g = G; await sleep(ms*(S.speed==="fast"?.4:1)); while(modalOpen() && G===g) await sleep(100); if(G!==g) throw CANCEL; }
+async function T(ms){ const g = G; await sleep(ms*({fast:.4,turbo:.16}[S.speed]||1)); while(modalOpen() && G===g) await sleep(100); if(G!==g) throw CANCEL; }
 async function W(p){ const g = G; await p; if(G!==g) throw CANCEL; }
 
 /* ---------- Som (Web Audio, sem arquivos) ---------- */
@@ -129,19 +131,21 @@ function newGame(seats, gid, opt = {}){
   const on = seats||S.slots.filter(s => s.type !== "off"), used = new Set();
   const players = on.map((s,i) => { let pc = s.piece; if(used.has(pc)) pc = PIECES.find(x => !used.has(x)); used.add(pc);
     return {name:s.name.trim()||("Jogador "+(i+1)), color:PCOLORS[i], piece:pc, human:s.type==="human", remote:s.remote||"", away:false, money:opt.cash||S.cash, pos:0, jail:0, jailFree:0, bankrupt:false, delta:0, dt:0}; });
-  G = {gid:gid||"", code:gid&&NET.code||"", players, owners:new Array(40).fill(-1), houses:new Array(40).fill(0), mortgaged:new Array(40).fill(false), chanceDeck:shuffle([...CHANCE]), chestDeck:shuffle([...CHEST]),
-    turn:0, round:1, doubles:0, lastRoll:0, over:false, level:opt.level||S.level, cash:opt.cash||S.cash, pot:0, event:null, limit:opt.limit||S.limit, hist:[players.map(() => opt.cash||S.cash)], duel:!!opt.duel, pw:opt.duel?players.map(() => ({olho:1,tomada:1,escudo:1,used:0,on:0})):null};
-  startGame();
+  G = {gid:gid||"", code:gid&&NET.code||"", players, owners:new Array(N).fill(-1), houses:new Array(N).fill(0), mortgaged:new Array(N).fill(false), chanceDeck:shuffle([...CHANCE]), chestDeck:shuffle([...CHEST]),
+    turn:0, round:1, doubles:0, lastRoll:0, over:false, level:opt.level||S.level, cash:opt.cash||S.cash, pot:0, event:null, limit:opt.limit||S.limit,  hist:[players.map(() => opt.cash||S.cash)], duel:!!opt.duel, pw:opt.duel?players.map(() => ({olho:1,tomada:1,escudo:1,used:0,on:0})):null};
+  setupExtras(); startGame();
 }
-function startGame(){ const g = G; enterTable(); log(g.resumed ? `Partida retomada na rodada ${g.round}.` : `Nova partida! Cada jogador começa com ${money(g.cash)}.`, "s"); runGame(g); }
+function startGame(){ const g = G; enterTable(); if(!g.resumed && !g.duel) toast("Metas: "+g.goals.map(x => GOALS[x.k].t.toLowerCase().replace("r$","R$")).join(", "),"#0b6477",3400); log(g.resumed ? `Partida retomada na rodada ${g.round}.` : `Nova partida! Cada jogador começa com ${money(g.cash)}.`, "s"); runGame(g); }
 function enterTable(){
-  const g = G; closeAllModals(); document.body.classList.remove("title"); $("log").innerHTML = ""; setActions([]); $("auc").hidden = true; $("dock").classList.remove("inauc"); $("cardx").hidden = true; $("emoBtn").hidden = !NET.role; document.body.classList.toggle("net",!!NET.role); App.awake(!!NET.role); redraw = null;
-  if(!g.guest) viewer = Math.max(0, g.players.findIndex(loc)); World.setMenu(false); World.setSpeed((g.sp||S.speed)==="fast"?.5:1); World.reset(); World.setPlayers(g.players); World.jumpTime((g.round-1)/3); renderAll(); insets(); World.setMode(S.cam);
+  const g = G; closeAllModals(); document.body.classList.remove("title"); $("log").innerHTML = ""; setActions([]); $("auc").hidden = true; $("dock").classList.remove("inauc"); $("cardx").hidden = $("wheel").hidden = true; $("emoBtn").hidden = !NET.role; document.body.classList.toggle("net",!!NET.role); App.awake(!!NET.role); redraw = null;
+  if(!g.guest) viewer = Math.max(0, g.players.findIndex(loc)); World.setMenu(false); World.setSpeed(PACE[g.sp||S.speed]||1); World.reset(); World.setPlayers(g.players); World.jumpTime((g.round-1)/3); renderAll(); insets(); World.setMode(S.cam);
 }
 function saveGame(){ if(G && !G.over && !G.guest) lsSet("magnata.save", JSON.stringify(G)); }
 function loadGame(){
   try{ const s = JSON.parse(lsGet("magnata.save")); if(!s || !s.players || !s.owners) return false;
-    s.players.forEach((p,i) => { p.piece = OLD_PIECE[p.piece]||p.piece; p.color = PCOLORS[i]||p.color; p.delta = 0; }); s.hist = s.hist||[]; s.limit = s.limit||0; s.au = null; s.gid = s.gid||""; closeAllModals(); G = s; G.resumed = true;
+    s.players.forEach((p,i) => { p.piece = OLD_PIECE[p.piece]||p.piece; p.color = PCOLORS[i]||p.color; p.delta = 0; }); s.hist = s.hist||[]; s.limit = s.limit||0; s.au = null; s.gid = s.gid||""; if(s.owners.length===40){ // partida salva no mapa antigo: cada casa vai para o lugar novo
+      const mv = (a,z) => { const b = new Array(N).fill(z); a.forEach((v,i) => { if(BOARD[FROM40[i]].price) b[FROM40[i]] = v; }); return b; }; s.owners = mv(s.owners,-1); s.houses = mv(s.houses,0); s.mortgaged = mv(s.mortgaged,false); s.players.forEach(p => { p.pos = FROM40[p.pos]||0; }); s.chanceDeck = shuffle([...CHANCE]); s.chestDeck = shuffle([...CHEST]); s.nope = {}; }
+    closeAllModals(); G = s; G.resumed = true; setupExtras();
     if(s.gid && s.players.some(p => p.remote)){ NET.role = "host"; NET.gid = s.gid; NET.me = {name:s.players[0].name,piece:s.players[0].piece}; NET.seats = s.players.filter(p => p.remote).map(p => ({pid:p.remote,name:p.name,piece:p.piece})); NET.ring = []; NET.q = []; netOpen(s.code||"").then(x => { if(!x) toast("Sem conexão online: os robôs assumem","#c0392b",2600); else { say({pid:PID,join:null}); touch(); } }); }
     startGame(); return true;
   }catch(e){ return false; }
@@ -150,7 +154,7 @@ const cur = () => G.players[G.turn];
 const groupSquares = group => BOARD.map((s,i)=>s.group===group?i:-1).filter(i=>i>=0);
 const ownsGroup = (idx, group) => groupSquares(group).every(i => G.owners[i] === idx);
 const baseRent = i => Math.max(2, Math.round(BOARD[i].price * 0.06));
-const RENT_MULT = [1,5,15,40,70,100];
+const RENT_MULT = [1,5,15,40,70,100], RAIL_RENT = [0,25,50,100,150,200,300], UTIL_X = [0,4,10,16];
 
 function rentFor(i, diceSum){
   const r = rentRaw(i, diceSum);
@@ -159,8 +163,8 @@ function rentFor(i, diceSum){
 function rentRaw(i, diceSum){
   const sq = BOARD[i], owner = G.owners[i];
   if(owner < 0 || G.mortgaged[i]) return 0;
-  if(sq.type === "rail") return [0,25,50,100,200][BOARD.filter((s,j)=>s.type==="rail" && G.owners[j]===owner).length];
-  if(sq.type === "util") return diceSum * (BOARD.filter((s,j)=>s.type==="util" && G.owners[j]===owner).length === 2 ? 10 : 4);
+  if(sq.type === "rail") return RAIL_RENT[BOARD.filter((s,j)=>s.type==="rail" && G.owners[j]===owner).length];
+  if(sq.type === "util") return diceSum * UTIL_X[BOARD.filter((s,j)=>s.type==="util" && G.owners[j]===owner).length];
   let rent = baseRent(i) * RENT_MULT[G.houses[i]];
   if(G.houses[i] === 0 && ownsGroup(owner, sq.group)) rent *= 2;
   return rent;
@@ -196,9 +200,10 @@ function netWorth(idx){
     total += G.mortgaged[i] ? sq.price/2 : sq.price;
     if(sq.group) total += G.houses[i] * GROUPS[sq.group].house;
   });
+  total += shareVal(idx)-(G.players[idx].loan||0);
   return Math.round(total);
 }
-const liquid = idx => G.players[idx].money + BOARD.reduce((t,s,i) => G.owners[i]!==idx ? t : t + (s.group ? G.houses[i]*GROUPS[s.group].house/2 : 0) + (G.mortgaged[i] ? 0 : s.price/2), 0);
+const liquid = idx => G.players[idx].money + shareVal(idx) + credit(idx) + BOARD.reduce((t,s,i) => G.owners[i]!==idx ? t : t + (s.group ? G.houses[i]*GROUPS[s.group].house/2 : 0) + (G.mortgaged[i] ? 0 : s.price/2), 0);
 /* Pessoa sem caixa: escolhe o que vender antes de pagar */
 async function raise(idx, amount, why){ const p = G.players[idx]; if(!p.human || p.money >= amount) return; await dlg(idx,{k:"raise",need:Math.round(amount),why,fb:"auto"}); }
 /* Pagamento: se ainda faltar, vende construções, hipoteca e, em último caso, decreta falência */
@@ -207,7 +212,7 @@ function pay(idx, amount, creditor){
   cashUp(idx, amount);
   if(p.money >= amount){ gain(idx, -amount); if(creditor >= 0){ gain(creditor, amount); World.transfer(idx, creditor, Math.min(24, 4+amount/40)); } snd(loc(p)?"rent":"coin"); if(!p.human && !p.away && creditor >= 0 && amount >= 250 && Math.random() < .5) bubble(idx,amount > p.money ? 3 : 1); if(loc(p) && amount >= 150){ World.shake(); buzz(80); } renderAll(); return true; }
   if(creditor >= 0) gain(creditor, p.money);
-  p.money = 0; p.bankrupt = true;
+  p.money = 0; p.loan = 0; p.sh = [0,0,0]; p.bankrupt = true;
   BOARD.forEach((s,i) => { if(G.owners[i]!==idx) return; G.houses[i] = 0; if(creditor >= 0) G.owners[i] = creditor; else { G.owners[i] = -1; G.mortgaged[i] = false; } });
   if(creditor >= 0) G.players[creditor].jailFree += p.jailFree; p.jailFree = 0;
   log(`${p.name} faliu${creditor >= 0 ? " e entregou tudo para "+G.players[creditor].name : ""}.`, "b"); toast(`${p.name} faliu!`, p.color, 2600); snd("bankrupt"); World.shake(.4); floatAt(p.pos, "Faliu!", "down stamp"); renderAll(); checkEnd(); return false;
@@ -218,20 +223,22 @@ function checkEnd(){
 }
 
 /* ============================ INTERFACE ============================ */
-const RACK = [...Object.keys(GROUPS).map(g => ({c:COLORS[g], l:groupSquares(g)})), {c:"#5d7480", l:[5,15,25,35]}, {c:"#a9b8be", l:[12,28]}];
+const RACK = [...Object.keys(GROUPS).map(g => ({c:COLORS[g], l:groupSquares(g)})), {c:"#5d7480", l:RAILS}, {c:"#a9b8be", l:UTILS}];
 function renderPlayers(){ if(G.sim) return;
-  const box = $("players"); box.style.setProperty("--n", G.players.length); box.innerHTML = "";
+  const box = $("players"); box.style.setProperty("--n", G.players.length); box.classList.toggle("many",G.players.length > 4); box.innerHTML = "";
   G.players.forEach((p,idx) => {
     const d = document.createElement("button"), age = Date.now()-p.dt, live = p.delta && age < 1500; d.className = "pl"+(G.turn===idx&&!G.over?" on":"")+(p.bankrupt?" bk":""); d.style.setProperty("--c", p.color);
     d.innerHTML = `<span class="av">${face(p)}</span><span class="pi"><span class="pn">${esc(p.name)}${p.away?" (robô)":""}</span><b class="pm">${p.bankrupt?"Faliu":money(p.money)}</b><span class="rack">${RACK.map(r => `<i style="--g:${r.c}">${r.l.map(i => `<u class="${G.owners[i]===idx?(G.mortgaged[i]?"m":"y"):""}"></u>`).join("")}</i>`).join("")}</span></span>${p.jail?`<span class="bad">${ic("jail")}</span>`:p.jailFree?`<span class="bad ok">${ic("card")}</span>`:""}${live?`<b class="delta ${p.delta>0?"up":"down"}" style="animation-delay:-${age}ms">${p.delta>0?"+":"−"}${money(Math.abs(p.delta)).slice(3)}</b>`:""}${NET.bubbles[idx]&&Date.now()-NET.bubbles[idx].t<2600?`<b class="bub">${EMOTES[NET.bubbles[idx].k]}</b>`:""}`;
     d.setAttribute("aria-label", `${p.name}, ${money(p.money)}`); d.onclick = () => portfolio(idx); box.appendChild(d);
   });
 }
+/* Quantos jogam antes de chegar a vez de idx */
+function turnsTo(idx){ if(!G.players[idx] || G.players[idx].bankrupt) return 0; let n = 0; for(let i=G.turn;i!==idx;i=(i+1)%G.players.length) if(!G.players[i].bankrupt) n++; return n; }
 function renderAll(){ if(G.sim) return;
   World.sync(G); World.layout(G.players, G.turn, G.over); renderPlayers(); const e = evOf();
-  $("round").textContent = G.over ? "Fim de jogo" : `${G.duel?"Duelo · ":""}Rodada ${G.round}${G.limit ? " de "+G.limit : ""}`;
+  $("round").textContent = G.over ? "Fim de jogo" : `${G.duel?"Duelo · ":""}Rodada ${G.round}${G.limit ? " de "+G.limit : ""}${G.players.length > 2 && turnsTo(viewer) ? ` · você em ${turnsTo(viewer)}` : ""}`;
   $("ev").hidden = !e || G.over; if(e) $("ev").innerHTML = `<b>${e.title}</b> ${esc(e.text)}`;
-  $("pot").hidden = !(G.pot > 0) || G.over; $("pot").innerHTML = `Pote do Feriadão <b>${money(G.pot||0)}</b>`; $("tradeBtn").disabled = $("propBtn").disabled = G.over || G.players[viewer].bankrupt; touch();
+  $("pot").hidden = !(G.pot > 0) || G.over; $("pot").innerHTML = `Pote do Feriadão <b>${money(G.pot||0)}</b>`; $("tradeBtn").disabled = $("propBtn").disabled = $("bankBtn").disabled = G.over || G.players[viewer].bankrupt; touch();
 }
 function log(text, kind){ ev("l",text,kind||""); const d = document.createElement("div"); d.textContent = text; if(kind) d.className = kind; const l = $("log"); l.prepend(d); while(l.children.length > 160) l.lastChild.remove(); }
 const setMsg = t => { $("msg").textContent = t; touch(); };
@@ -252,8 +259,10 @@ async function showSpec(me, q){
   if(q.k==="info") return modal({cls:"sheet news",title:`<small>${esc(clip(q.tag,20))}</small>${esc(clip(q.title,60))}`,sub:esc(clip(q.sub,200))});
   if(q.k==="card") return modal({cls:"sheet bare",body:cardHTML(q.deck==="chest"?"chest":"chance",clip(q.t,160))});
   if(q.k==="bid") return renderAuc(q.next);
-  if(q.k==="raise"){ while(p.money < q.need && !p.bankrupt){ const v = await portfolio(me,{need:q.need,why:clip(q.why,60)}); if(v==="trade"){ if(!G.guest) viewer = me; await openTrade(); if(G.guest) await nextState(); } else return v; } return "pay"; }
+  if(q.k==="raise"){ while(p.money < q.need && !p.bankrupt){ const v = await portfolio(me,{need:q.need,why:clip(q.why,60)}); if(v==="trade" || v==="bank"){ if(!G.guest) viewer = me; await (v==="bank" ? openBank() : openTrade()); if(G.guest) await nextState(); } else return v; } return "pay"; }
   if(q.k==="offer"){ const f = G.players[q.from]; snd("event"); const v = await modal({title:`${esc(f.name)} quer negociar`,sub:G.players.filter(loc).length > 1 && !G.guest ? `Proposta para ${esc(p.name)}` : "",body:twoCols("Você recebe",q.give,"Você entrega",q.get)+(q.warn?`<p class="tip">Atenção: isso fecha o grupo ${esc(clip(q.warn,14))} de ${esc(f.name)}.</p>`:"")+(q.mine?`<p class="tip good">E fecha o seu grupo ${esc(clip(q.mine,14))}.</p>`:""),buttons:[{label:"Recusar",value:0},{label:"Contrapropor",value:2},{label:"Aceitar",value:1,cls:"main",disabled:!tradeValid(q.from,me,q.give,q.get)}]}); if(v===2){ if(!G.guest) viewer = me; const go = openTrade({to:q.from,give:q.get,get:q.give}); if(!G.guest) await go; return 0; } return v; }
+  if(q.k==="metro"){ const l = metroOpts(me), here = p.pos, other = METROS.find(i => i!==here), mine = i => BOARD[i].group ? groupSquares(BOARD[i].group).filter(j => G.owners[j]===me).length : BOARD[i].type==="rail" ? RAILS.filter(j => G.owners[j]===me).length : 0; l.sort((a,b) => (p.money >= BOARD[b].price+METRO_FARE)-(p.money >= BOARD[a].price+METRO_FARE)||mine(b)-mine(a)||BOARD[b].price-BOARD[a].price);
+    const v = await modal({title:`Metrô ${esc(BOARD[here].s||"")}`,sub:l.length?`Pague ${money(METRO_FARE)} e desça em qualquer imóvel livre, já podendo comprar.`:"Não há destino pago disponível agora.",cls:"wide",body:`<div class="minis">${l.map(i => mini(i,mine(i)?`<em>Você tem ${mine(i)} ${BOARD[i].type==="rail"?(mine(i)===1?"aeroporto":"aeroportos"):"da cor"}</em>`:"")).join("")}</div>`,buttons:[{label:"Ficar aqui",value:-1},{label:`Ir ao Metrô ${esc(BOARD[other].s)}, grátis`,value:other}],onMount:(d,c) => d.querySelectorAll(".mini").forEach(b => b.onclick = () => c(+b.dataset.i))}); return typeof v==="number" ? v : -1; }
   if(q.k==="buy"){ const i = q.i, sq = BOARD[i], gs = sq.group ? groupSquares(sq.group) : [], n = gs.filter(j => G.owners[j]===me).length, riv = gs.length && aliveIdx().find(j => j!==me && gs.filter(k => G.owners[k]===j).length===gs.length-1); const tip = gs.length && n===gs.length-1 ? "Fecha o seu grupo de cor!" : riv!=null && riv!==false && riv >= 0 ? `Se não comprar, ${G.players[riv].name} pode fechar o grupo.` : n ? "Você já tem outro imóvel deste grupo." : ""; World.focus(i,1,true);
     while(true){ const v = await modal({cls:"sheet",body:deedHTML(i,true)+(tip?`<p class="tip">${esc(tip)}</p>`:""),buttons:[{label:"Leiloar",value:"auction"},{label:"Levantar dinheiro",value:"manage"},{label:`Comprar por ${money(sq.price)}`,value:"buy",cls:"main",disabled:p.money < sq.price}]}); if(v!=="manage") return v; if(!G.guest) viewer = me; await portfolio(me); } }
   if(q.k==="build"){ const i = q.i, sq = BOARD[i]; while(G.houses[i] < 5 && G.owners[i]===me){ const n = G.houses[i], can = canBuild(me,i), full = ownsGroup(me,sq.group), why = can ? (full ? "" : "Sem o grupo completo, dá para construir até o nível 2.") : G.mortgaged[i] ? "O imóvel está hipotecado." : p.money < buildCost(i) ? "Falta dinheiro em caixa." : !full ? "Complete o grupo para passar do nível 2." : "Construa antes nos outros imóveis do grupo.";
@@ -261,7 +270,7 @@ async function showSpec(me, q){
 }
 /* Ordens de gestão: aqui valem na hora; em outro aparelho, viajam para quem comanda e são conferidas lá */
 function act(op, idx, i){ if(G.guest) send(op,i); else doAct(op,idx,i); }
-function doAct(op, idx, i){ if(op==="build" && canBuild(idx,i)) buildHouse(idx,i); else if(op==="sell" && canSell(idx,i)) sellHouse(idx,i); else if(op==="mort" && canMortgage(idx,i)) mortgage(idx,i); else if(op==="unmort" && G.owners[i]===idx && G.mortgaged[i] && G.players[idx].money >= unmortgageCost(i)) unmortgage(idx,i); }
+function doAct(op, idx, i){ if(op==="loan") return loanStep(idx,i > 0 ? 1 : -1); if(op==="stock"){ const k = Math.floor(i/100), q = i%100-50; if(STOCKS[k] && Math.abs(q) < 6) tradeStock(idx,k,q); return; } if(!BOARD[i]) return; if(op==="build" && canBuild(idx,i)) buildHouse(idx,i); else if(op==="sell" && canSell(idx,i)) sellHouse(idx,i); else if(op==="mort" && canMortgage(idx,i)) mortgage(idx,i); else if(op==="unmort" && G.owners[i]===idx && G.mortgaged[i] && G.players[idx].money >= unmortgageCost(i)) unmortgage(idx,i); }
 let tq = [], tOn = false;
 function toast(text, color, ms){ if(G && !G.over) ev("t",text,color||"",ms||1500); tq.push([text,color,ms||1500]); if(tq.length > 3) tq.shift(); if(!tOn) nextToast(); }
 function nextToast(){ const t = tq.shift(); if(!t){ tOn = false; return; } tOn = true; const d = document.createElement("div"); d.className = "toast"; d.style.setProperty("--c", t[1]||"#0b6477"); d.textContent = t[0]; $("toasts").replaceChildren(d); setTimeout(() => { d.classList.add("out"); setTimeout(() => { d.remove(); nextToast(); }, 180); }, t[2]*(tq.length?.6:1)*(S.speed==="fast"?.7:1)); }
@@ -276,9 +285,9 @@ function deedHTML(i, compact){
   const foot = (extra="") => `<div class="facts"><span>Preço<b>${money(sq.price)}</b></span>${extra}<span>Hipoteca<b>${money(sq.price/2)}</b></span></div>`;
   if(sq.type==="prop"){ const b = baseRent(i), n = G.houses[i], full = o && ownsGroup(G.owners[i],sq.group); color = COLORS[sq.group]; fg = LIGHT.has(sq.group) ? "#12313d" : "#fff"; label = sq.stadium ? "Estádio" : "Cartão-postal";
     body = `<div class="rents">${row("Terreno",money(b),o&&!n&&!full)}${row("Grupo completo",money(b*2),o&&!n&&full)}${[1,2,3,4,5].map(k => row(buildName(i,k),money(b*RENT_MULT[k]),o&&n===k)).join("")}</div>${foot(`<span>Cada obra<b>${money(buildCost(i))}</b></span>`)}`; }
-  else if(sq.type==="rail"){ color = "#33546b"; label = "Aeroporto"; const n = o ? BOARD.filter((s,j)=>s.type==="rail"&&G.owners[j]===G.owners[i]).length : 0; body = `<div class="rents">${[1,2,3,4].map(k => row(k+(k>1?" aeroportos":" aeroporto"),money([0,25,50,100,200][k]),n===k)).join("")}</div>${foot()}`; }
-  else if(sq.type==="util"){ color = "#1c9aa8"; label = "Companhia"; body = `<div class="rents">${row("Uma companhia","4 × dados")}${row("As duas companhias","10 × dados")}</div>${foot()}`; }
-  else body = `<p class="desc">${{start:"Receba R$ 200 sempre que passar ou parar aqui.", tax:`Pague ${money(sq.amount||0)}. O valor vai para o Pote do Feriadão.`, chance:"Compre uma carta: pode trazer dinheiro, multa ou viagem.", chest:"Compre uma carta do Cofre Comunitário.", jail:"Só visitando, a menos que você esteja preso.", gotojail:"Vá direto para a delegacia, sem passar pela Partida.", free:`Quem parar aqui leva o pote inteiro. Agora: ${money(G.pot||0)}.`}[sq.type]}</p>`;
+  else if(sq.type==="rail"){ color = "#33546b"; label = "Aeroporto"; const n = o ? BOARD.filter((s,j)=>s.type==="rail"&&G.owners[j]===G.owners[i]).length : 0; body = `<div class="rents">${[1,2,3,4,5,6].map(k => row(k+(k>1?" aeroportos":" aeroporto"),money(RAIL_RENT[k]),n===k)).join("")}</div>${foot()}`; }
+  else if(sq.type==="util"){ color = "#1c9aa8"; label = "Companhia"; body = `<div class="rents">${["Uma companhia","Duas companhias","Três companhias"].map((t,k) => row(t,UTIL_X[k+1]+" × dados")).join("")}</div>${foot()}`; }
+  else body = `<p class="desc">${{metro:`Pague ${money(METRO_FARE)} e vá direto a qualquer imóvel livre, ou siga de graça até a outra estação.`, roleta:"Gire a roda: dinheiro, obra grátis, habeas corpus, o pote ou a delegacia.", start:"Receba R$ 300 sempre que passar ou parar aqui.", tax:`Pague ${money(sq.amount||0)}. O valor vai para o Pote do Feriadão.`, chance:"Compre uma carta: pode trazer dinheiro, multa ou viagem.", chest:"Compre uma carta do Cofre Comunitário.", jail:"Só visitando, a menos que você esteja preso.", gotojail:"Vá direto para a delegacia, sem passar pela Partida.", free:`Quem parar aqui leva o pote inteiro. Agora: ${money(G.pot||0)}.`}[sq.type]}</p>`;
   const img = World.thumb.land[i];
   return `<div class="deed${compact?" cp":""}" style="--g:${color};--f:${fg}">${img?`<div class="pic"><img src="${img}" alt="Miniatura de ${esc(sq.name)}"></div>`:""}<div class="dh"><small>${label}</small><b>${esc(sq.name)}</b></div><div class="db">${body}${sq.price?`<div class="own">${o?`<span class="av" style="--c:${o.color}">${face(o)}</span> ${esc(o.name)}${G.mortgaged[i]?" (hipotecada)":""}`:"À venda no banco"}</div>`:""}</div></div>`;
 }
@@ -289,7 +298,7 @@ function portfolio(idx, debt){
   const p = G.players[idx], edit = (G.guest ? idx===viewer : loc(p)) && !G.over && !p.bankrupt && (debt || idx===viewer), hopeless = debt && liquid(idx) < debt.need;
   const subT = () => debt ? `${esc(debt.why)}: <b>${money(debt.need)}</b>. Você tem ${money(p.money)}${p.money < debt.need ? ` e faltam <b class="neg">${money(debt.need-p.money)}</b>` : ". Já dá para pagar"}.` : `${money(p.money)} em caixa e patrimônio de ${money(netWorth(idx))}`;
   return modal({title:debt ? (hopeless ? "Não há como pagar" : "Levante dinheiro") : edit ? "Seus imóveis" : `Imóveis de ${esc(p.name)}`, sub:"&nbsp;", dismiss:!debt, cls:"wide",
-    buttons:debt ? [{label:"Negociar", value:"trade"}, {label:hopeless?"Declarar falência":"Vender por mim", value:"auto", cls:hopeless?"main":""}, {label:"Pagar", value:"pay", cls:"main", id:"payNow", disabled:true}] : [{label:"Fechar", value:true}],
+    buttons:debt ? [{label:"Negociar", value:"trade"}, {label:"Banco", value:"bank"}, {label:hopeless?"Declarar falência":"Vender por mim", value:"auto", cls:hopeless?"main":""}, {label:"Pagar", value:"pay", cls:"main", id:"payNow", disabled:true}] : [{label:"Fechar", value:true}],
     onMount:dlg => { const box = dlg.querySelector(".mbody"); if(hopeless) dlg.querySelector("#payNow").remove();
       const draw = () => { dlg.querySelector(".sub").innerHTML = subT(); if(debt && !hopeless) dlg.querySelector("#payNow").disabled = p.money < debt.need;
         const mine = BOARD.map((s,i)=>i).filter(i => G.owners[i]===idx); box.innerHTML = mine.length ? '<div class="plist"></div>' : '<p class="desc">Nenhum imóvel ainda. Compre os que ficarem livres ou negocie com os rivais.</p>'; const list = box.firstChild;
@@ -305,7 +314,7 @@ function portfolio(idx, debt){
 
 /* ============================ TURNOS ============================ */
 /* Uma falha isolada não pode travar a partida: registra e passa a vez */
-async function safe(f){ try{ await f(); }catch(e){ if(e===CANCEL) throw e; console.error(e); $("auc").hidden = true; $("cardx").hidden = true; } }
+async function safe(f){ try{ await f(); }catch(e){ if(e===CANCEL) throw e; console.error(e); $("auc").hidden = $("cardx").hidden = $("wheel").hidden = true; } }
 async function runGame(g){
   try{
     if(g.duel && !g.drafted){ await duelDraft(); g.drafted = true; }
@@ -324,12 +333,12 @@ async function rollAnim(idx, prompt = true){
   log(`${p.name} rolou ${a} + ${b} = ${a+b}${a===b?" (dupla)":""}.`); await T(p.human?260:380); return {sum:G.duel && !p.jail ? await duelSteps(idx,a,b) : a+b, doubles:a===b};
 }
 async function moveSteps(idx, steps){
-  const p = G.players[idx], ms = steps > 13 ? 85 : 165;
-  for(let s=0;s<steps;s++){ p.pos = (p.pos+1)%40; const h = World.hop(idx,p.pos,ms); if(loc(p)) World.followTok(idx); await W(h); snd("step"); if(p.pos===0){ const e = evOf(), v = 200+(e&&e.partida||0); gain(idx,v); snd("start"); World.coins(0,20); floatAt(0,"+"+money(v),"up"); log(`${p.name} passou pela Partida e recebeu ${money(v)}.`,"g"); renderPlayers(); } }
+  const p = G.players[idx], ms = steps > 13 ? 70 : 160;
+  for(let s=0;s<steps;s++){ p.pos = (p.pos+1)%N; const h = World.hop(idx,p.pos,ms); if(loc(p)) World.followTok(idx); else World.watch(idx); await W(h); snd("step"); if(p.pos===0){ const e = evOf(), v = START_PAY+(e&&e.partida||0), ju = Math.round((p.loan||0)*.1); gain(idx,v-ju); snd("start"); World.coins(0,20); floatAt(0,"+"+money(v-ju),"up"); log(`${p.name} passou pela Partida e recebeu ${money(v)}${ju?`, menos ${money(ju)} de juros`:""}.`,"g"); renderPlayers(); } }
   renderAll();
 }
-async function moveTo(idx, target){ const n = (target-G.players[idx].pos+40)%40; await moveSteps(idx, n||40); }
-async function sendToJail(idx){ const p = G.players[idx]; snd("jail"); buzz(150); toast(`${p.name} foi para a delegacia`, p.color, 1800); log(`${p.name} foi para a delegacia.`,"b"); if(loc(p)) World.focus(10,1.200); p.pos = 10; await W(World.fly(idx,10,p.color)); p.jail = 3; World.shake(); renderAll(); await T(500); }
+async function moveTo(idx, target){ const n = (target-G.players[idx].pos+N)%N; await moveSteps(idx, n||N); }
+async function sendToJail(idx){ const p = G.players[idx]; snd("jail"); buzz(150); toast(`${p.name} foi para a delegacia`, p.color, 1800); log(`${p.name} foi para a delegacia.`,"b"); if(loc(p)) World.focus(JAIL,1.200); p.pos = JAIL; await W(World.fly(idx,JAIL,p.color)); p.jail = 3; World.shake(); renderAll(); await T(500); }
 async function moveAndLand(idx, n){ await moveSteps(idx,n); await landOn(idx); }
 
 async function playTurn(){
@@ -351,12 +360,12 @@ async function jailChoice(idx){
   const v = botJail(idx); if(v==="card"){ p.jailFree--; out(`${p.name} usou o habeas corpus.`); } if(v==="pay"){ pay(idx,50,-1); out(`${p.name} pagou ${money(50)} e saiu da delegacia.`); } return v;
 }
 async function finishTurn(idx){ if(G.duel && duelCheck()) return;
-  const p = G.players[idx]; if(G.over||p.bankrupt) return; if(p.human){ if(loc(p)) World.overview(); await W(ask(idx,"Construa, negocie ou passe a vez.",[{label:"Encerrar turno", value:1, cls:"main big primary"}])); } else { botBuild(idx); await T(320); } if(G.duel) duelCheck();
+  const p = G.players[idx]; if(G.over||p.bankrupt) return; if(p.human){ if(loc(p)) World.overview(); await W(ask(idx,"Construa, negocie ou passe a vez.",[{label:"Encerrar turno", value:1, cls:"main big primary"}])); } else { botBuild(idx); botBank(idx); await T(320); } checkGoals(); if(G.duel) duelCheck();
 }
 async function landOn(idx){
   if(G.over) return; const p = G.players[idx], i = p.pos, sq = BOARD[i]; World.landFx(idx,p.color); snd("land"); if(loc(p)) World.focus(i,1,!!sq.price); setMsg(`${sq.name}.`);
   if(sq.type==="tax"){ log(`${p.name} caiu em ${sq.name}: ${money(sq.amount)}.`,"b"); await raise(idx,sq.amount,sq.name); if(pay(idx,sq.amount,-1)) G.pot = (G.pot||0)+sq.amount; floatAt(i,"−"+money(sq.amount),"down"); renderAll(); await T(600); return; }
-  if(sq.type==="gotojail") return sendToJail(idx); if(sq.type==="chance"||sq.type==="chest") return drawCard(idx,sq.type);
+  if(sq.type==="gotojail") return sendToJail(idx); if(sq.type==="metro") return metroStop(idx); if(sq.type==="roleta") return roulette(idx); if(sq.type==="chance"||sq.type==="chest") return drawCard(idx,sq.type);
   if(sq.type==="free"){ const v = G.pot||0; if(v > 0){ G.pot = 0; gain(idx,v); snd("win"); World.coins(i,40); floatAt(i,"+"+money(v),"up"); log(`${p.name} levou o Pote do Feriadão: ${money(v)}!`,"g"); toast(`${p.name} levou o pote: ${money(v)}!`,p.color,2200); renderAll(); await T(900); } else log(`${p.name} curtiu o feriadão. O pote está vazio.`); return; }
   if(!sq.price){ await T(200); return; } const owner = G.owners[i];
   if(owner===-1){ if(!p.human) return botMaybeBuy(idx,i); await T(260); const v = await W2(dlg(idx,{k:"buy",i,fb:"bot"})); if(v==="bot") return botMaybeBuy(idx,i); if(v==="buy" && p.money >= sq.price) buy(idx,i); else await auction(i,idx); await T(550); return; }
@@ -382,13 +391,13 @@ async function drawCard(idx, kind){
     case "freebuild": { const l = BOARD.map((x,j)=>j).filter(j => BOARD[j].type==="prop" && G.owners[j]===idx && !G.mortgaged[j] && ownsGroup(idx,BOARD[j].group) && G.houses[j] < 5 && G.houses[j] <= Math.min(...groupHouses(BOARD[j].group))).sort((a,b) => baseRent(b)-baseRent(a)); if(!l.length){ log("Sem grupo completo, a reforma não se aplica."); break; } const j = l[0]; G.houses[j]++; log(`${p.name} ganhou ${buildName(j,G.houses[j])} em ${BOARD[j].name}!`,"g"); toast(`Obra grátis em ${BOARD[j].s||BOARD[j].name}`,p.color); snd("build"); break; }
     case "losebuild": { const l = BOARD.map((x,j)=>j).filter(j => G.houses[j] > 0 && canSell(idx,j)); if(!l.length){ log("Nenhuma obra para embargar."); break; } G.houses[l[0]]--; log(`Obra embargada: ${p.name} perdeu uma construção em ${BOARD[l[0]].name}.`,"b"); toast(`Obra embargada em ${BOARD[l[0]].s||BOARD[l[0]].name}`,p.color); snd("pay"); break; }
     case "move": await moveTo(idx,card.v); await landOn(idx); break;
-    case "steps": { const n = Math.abs(card.v), d = Math.sign(card.v); for(let k=0;k<n;k++){ p.pos = (p.pos+d+40)%40; await W(World.hop(idx,p.pos,190)); snd("step"); } renderAll(); await landOn(idx); break; }
+    case "steps": { const n = Math.abs(card.v), d = Math.sign(card.v); for(let k=0;k<n;k++){ p.pos = (p.pos+d+N)%N; await W(World.hop(idx,p.pos,190)); snd("step"); } renderAll(); await landOn(idx); break; }
     case "jail": await sendToJail(idx); break;
     case "jailfree": p.jailFree++; break;
     case "repairs": { let t = 0; BOARD.forEach((s,j) => { if(G.owners[j]===idx) t += G.houses[j]===5 ? card.v2 : G.houses[j]*card.v; }); if(t > 0){ await raise(idx,t,"Reparos"); if(pay(idx,t,-1)) toPot(t); } else log(`${p.name} não tem construções para reparar.`); break; }
     case "collectEach": for(let j=0;j<G.players.length;j++) if(j!==idx && !G.players[j].bankrupt && !G.over){ await raise(j,card.v,`Pagamento a ${p.name}`); pay(j,card.v,idx); } break;
     case "payEach": { const o = G.players.map((x,j)=>j).filter(j => j!==idx && !G.players[j].bankrupt); await raise(idx,card.v*o.length,"Carta"); for(const j of o) if(!p.bankrupt) pay(idx,card.v,j); break; }
-    case "nearestRail": { const t = [5,15,25,35].find(r => r > p.pos) ?? 5; await moveTo(idx,t); const o = G.owners[t]; if(o >= 0 && o!==idx){ const v = rentFor(t,G.lastRoll)*2; log(`${p.name} pagou o dobro: ${money(v)}.`,"b"); await raise(idx,v,"Aluguel em dobro"); pay(idx,v,o); } else await landOn(idx); break; }
+    case "nearestRail": { const t = RAILS.find(r => r > p.pos) ?? RAILS[0]; await moveTo(idx,t); const o = G.owners[t]; if(o >= 0 && o!==idx){ const v = rentFor(t,G.lastRoll)*2; log(`${p.name} pagou o dobro: ${money(v)}.`,"b"); await raise(idx,v,"Aluguel em dobro"); pay(idx,v,o); } else await landOn(idx); break; }
   }
   renderAll(); if(!G.over) await T(450);
 }
@@ -396,7 +405,7 @@ async function drawCard(idx, kind){
 /* ============================ IA ============================
    Cada posição vira um número (posVal): caixa, imóveis, grupos e o aluguel esperado pela chance real de
    alguém cair em cada casa. Comprar, dar lance e negociar comparam o "antes" com o "depois" dos dois lados. */
-const PROB = (() => { const v = new Array(40).fill(0); let p = 0, x = 12345; const d = () => { x = (x*1103515245+12345)&0x7fffffff; return 1+Math.floor(x/0x7fffffff*5.9999); }; for(let k=0;k<60000;k++){ p = (p+d()+d())%40; v[p]++; if(p===30){ p = 10; v[10]++; } } return v.map(n => n/60000); })();
+const PROB = (() => { const v = new Array(N).fill(0); let p = 0, x = 12345; const d = () => { x = (x*1103515245+12345)&0x7fffffff; return 1+Math.floor(x/0x7fffffff*5.9999); }; for(let k=0;k<60000;k++){ p = (p+d()+d())%N; v[p]++; if(p===3*JAIL){ p = JAIL; v[JAIL]++; } } return v.map(n => n/60000); })();
 /* Temperamento de cada robô: margem que exige, ousadia com o caixa e fala */
 const TRAITS = [{greed:1.300,risk:.8,tag:"Jogo duro"},{greed:.8,risk:1.250,tag:"Cautelosa"},{greed:.6,risk:1,tag:"Negociador"},{greed:1,risk:.7,tag:"Ousada"}];
 const trait = idx => TRAITS[Math.max(0,BOT_NAMES.indexOf(G.players[idx].name))%4], lvOf = idx => G.players[idx].lv||G.level;
@@ -410,7 +419,7 @@ function posVal(idx, own, cash){
     mine.forEach(i => { v += G.houses[i]*GROUPS[g].house*.6 + PROB[i]*baseRent(i)*RENT_MULT[G.houses[i]]*foes*HZ*.5; }); }
   // grupos completos: quanto dá para erguer com o caixa que sobra e quanto isso rende
   full.sort((a,b) => GROUPS[a].house-GROUPS[b].house).forEach(g => { const gs = GSQ[g], h = GROUPS[g].house, has = gs.reduce((t,i) => t+G.houses[i],0), add = Math.min(gs.length*5-has,Math.floor(spend/h)); spend -= add*h; const lv = (has+add)/gs.length, lo = Math.floor(lv), fr = lv-lo, m = RENT_MULT[lo]*(1-fr)+RENT_MULT[Math.min(5,lo+1)]*fr; const inc = gs.reduce((t,i) => t+PROB[i]*baseRent(i)*Math.max(2,m),0)*foes*HZ; v += has*h*.5 + inc*.62 - add*h*.35; });
-  const r = [5,15,25,35].filter(i => own[i]===idx), u = [12,28].filter(i => own[i]===idx); if(r.length) v += r.reduce((t,i) => t+(G.mortgaged[i]?70:150),0) + r.reduce((t,i) => t+PROB[i],0)*[0,25,50,100,200][r.length]*foes*HZ*.8; if(u.length) v += u.reduce((t,i) => t+(G.mortgaged[i]?55:115),0)+(u.length===2?90:0);
+  const r = RAILS.filter(i => own[i]===idx), u = UTILS.filter(i => own[i]===idx); if(r.length) v += r.reduce((t,i) => t+(G.mortgaged[i]?70:150),0) + r.reduce((t,i) => t+PROB[i],0)*RAIL_RENT[r.length]*foes*HZ*.8; if(u.length) v += u.reduce((t,i) => t+(G.mortgaged[i]?55:115),0)+[0,0,90,190][u.length];
   return v;
 }
 const GSQ = {}; for(const g in GROUPS) GSQ[g] = groupSquares(g);
@@ -423,7 +432,7 @@ function valueIf(idx, i){
 }
 /* Reserva: o pior aluguel provável nas próximas casas (uma jogada) */
 function botReserve(idx){
-  const l = lvOf(idx), base = LEVELS[l].reserve; if(l==="easy") return base; const p = G.players[idx]; let worst = 0, exp = 0; for(let d=2;d<=12;d++){ const i = (p.pos+d)%40, o = G.owners[i], w = (6-Math.abs(7-d))/36; if(o >= 0 && o!==idx){ const r = rentFor(i,7); exp += r*w; if(w > .05) worst = Math.max(worst,r); } }
+  const l = lvOf(idx), base = LEVELS[l].reserve; if(l==="easy") return base; const p = G.players[idx]; let worst = 0, exp = 0; for(let d=2;d<=12;d++){ const i = (p.pos+d)%N, o = G.owners[i], w = (6-Math.abs(7-d))/36; if(o >= 0 && o!==idx){ const r = rentFor(i,7); exp += r*w; if(w > .05) worst = Math.max(worst,r); } }
   return Math.round(Math.max(base,Math.min(p.money*.75,exp*1.600+worst*(l==="hard"?.4:.5)))*trait(idx).risk);
 }
 const EV = {easy:{opp:.12,need:-.02}, normal:{opp:.36,need:.03}, hard:{opp:.5,need:.05}};
@@ -454,7 +463,7 @@ function reply(r, e){ if(e.ok) return e.mine ? `Fecha o meu grupo ${e.mine}. Neg
 function findTrade(idx){
   const p = G.players[idx], spare = BOARD.map((s,i)=>i).filter(i => G.owners[i]===idx && tradable(i) && !(BOARD[i].group && GSQ[BOARD[i].group].every(j => G.owners[j]===idx))), res = botReserve(idx)*.5; let best = null; G.nope = G.nope||{};
   for(const o of aliveIdx()){ if(o===idx) continue; const q = G.players[o];
-    const want = BOARD.map((s,i)=>i).filter(i => G.owners[i]===o && tradable(i) && (BOARD[i].group ? GSQ[BOARD[i].group].some(j => G.owners[j]===idx) && !GSQ[BOARD[i].group].every(j => G.owners[j]===o) : BOARD[i].type==="rail" && [5,15,25,35].some(j => G.owners[j]===idx)));
+    const want = BOARD.map((s,i)=>i).filter(i => G.owners[i]===o && tradable(i) && (BOARD[i].group ? GSQ[BOARD[i].group].some(j => G.owners[j]===idx) && !GSQ[BOARD[i].group].every(j => G.owners[j]===o) : BOARD[i].type==="rail" && RAILS.some(j => G.owners[j]===idx)));
     const useful = spare.map(i => ({i,v:posVal(o,swapOwn(G.owners,[i],o),q.money)-posVal(idx,G.owners,p.money)+posVal(idx,swapOwn(G.owners,[i],-1),p.money)})).sort((a,b) => b.v-a.v).slice(0,6).map(x => x.i), sets = [[],...useful.map(i => [i])]; useful.slice(0,4).forEach((a,k) => useful.slice(k+1,4).forEach(b => sets.push([a,b])));
     for(const w of want) for(const s of sets){ if(s.includes(w) || (BOARD[w].group && s.some(i => BOARD[i].group===BOARD[w].group))) continue; const give = {props:s,cash:0,card:false}, get = {props:[w],cash:0,card:false}, key = [o,w,...s].join(); if((G.nope[idx+":"+key]||0) > G.round) continue;
       let e = evalOffer(idx,o,get,give); if(e.net < 25) continue; if(!evalOffer(o,idx,give,get).ok){ const c = cashFor(o,idx,give,get); if(c < 0 || p.money-c < res) continue; give.cash = q.human ? Math.min(Math.floor((p.money-res)/10)*10,Math.ceil(c*1.050/10)*10) : c; e = evalOffer(idx,o,get,give); }
@@ -469,15 +478,17 @@ async function botTradeStep(idx){
   else { execTrade(idx,b.o,b.give,b.get); await T(1000); }
 }
 async function botMaybeBuy(idx, i){
-  const p = G.players[idx], sq = BOARD[i], l = lvOf(idx), val = valueIf(idx,i), after = p.money-sq.price, r = botReserve(idx)*.6; let want = p.money >= sq.price && val >= sq.price && (after >= r || (val >= sq.price*1.700 && after >= 20)); if(l==="easy" && Math.random() < .25) want = false;
+  const p = G.players[idx], sq = BOARD[i], l = lvOf(idx), val = valueIf(idx,i), r = botReserve(idx)*.6; if(l!=="easy" && val >= sq.price*1.600) while(p.money < sq.price+60 && credit(idx) >= 100) loanStep(idx,1);
+  let want = p.money >= sq.price && val >= sq.price && (p.money-sq.price >= r || (val >= sq.price*1.700 && p.money-sq.price >= 20)); if(l==="easy" && Math.random() < .25) want = false;
   if(!want && l==="hard" && val >= sq.price*1.700 && p.money < sq.price && liquid(idx)-60 > sq.price) { cashUp(idx,sq.price); want = p.money >= sq.price; }
   if(want){ buy(idx,i); await T(750); } else { log(`${p.name} não quis ${sq.name}.`); await auction(i,idx); }
 }
 function botMaxBid(idx, i){ const p = G.players[idx], f = {easy:.7,normal:.92,hard:1}[lvOf(idx)]; return Math.min(valueIf(idx,i)*f*(.94+Math.random()*.1),p.money-botReserve(idx)*.35); }
 /* Levanta dinheiro sacrificando primeiro o que rende menos */
 function cashUp(idx, need){
-  const p = G.players[idx]; for(let k=0;k<80 && p.money < need;k++){ const o = []; BOARD.forEach((s,i) => { if(G.owners[i]!==idx) return; if(canMortgage(idx,i)) o.push({i,m:1,c:(s.group ? PROB[i]*baseRent(i)*(ownsGroup(idx,s.group)?12:1) : 1.200)/s.price}); if(canSell(idx,i)) o.push({i,m:0,c:PROB[i]*baseRent(i)*(RENT_MULT[G.houses[i]]-RENT_MULT[G.houses[i]-1])/(GROUPS[s.group].house/2)}); }); if(!o.length) break;
+  const p = G.players[idx]; G.stk.forEach((v,k) => { if(p.money < need && p.sh[k]) tradeStock(idx,k,-Math.min(p.sh[k],Math.ceil((need-p.money)/v))); }); for(let k=0;k<120 && p.money < need;k++){ const o = []; BOARD.forEach((s,i) => { if(G.owners[i]!==idx) return; if(canMortgage(idx,i)) o.push({i,m:1,c:(s.group ? PROB[i]*baseRent(i)*(ownsGroup(idx,s.group)?12:1) : 1.200)/s.price}); if(canSell(idx,i)) o.push({i,m:0,c:PROB[i]*baseRent(i)*(RENT_MULT[G.houses[i]]-RENT_MULT[G.houses[i]-1])/(GROUPS[s.group].house/2)}); }); if(!o.length) break;
     o.sort((a,b) => a.c-b.c); const {i,m} = o[0]; if(m){ G.mortgaged[i] = true; gain(idx,BOARD[i].price/2); log(`${p.name} hipotecou ${BOARD[i].name}.`,"b"); } else { G.houses[i]--; gain(idx,GROUPS[BOARD[i].group].house/2); log(`${p.name} vendeu uma construção em ${BOARD[i].name}.`,"b"); } }
+  while(p.money < need && credit(idx) >= 100) loanStep(idx,1);
 }
 function botBuild(idx){
   const p = G.players[idx], l = lvOf(idx), res = botReserve(idx)*(l==="hard"?.75:1);
@@ -486,7 +497,7 @@ function botBuild(idx){
   BOARD.map((s,i)=>i).filter(i => G.owners[i]===idx && G.mortgaged[i]).sort((a,b) => (BOARD[b].group&&ownsGroup(idx,BOARD[b].group)?1:0)-(BOARD[a].group&&ownsGroup(idx,BOARD[a].group)?1:0)).forEach(i => { if(p.money > unmortgageCost(i)+res+120) unmortgage(idx,i); });
 }
 /* Vale sair da delegacia? Só se há o que comprar ou o tabuleiro não está perigoso */
-function botJail(idx){ const p = G.players[idx], free = BOARD.filter((s,i) => s.price && G.owners[i]===-1).length; let ex = 0; for(let d=2;d<=12;d++){ const i = (10+d)%40, o = G.owners[i]; if(o >= 0 && o!==idx) ex += rentFor(i,7)*(6-Math.abs(7-d))/36; } const go = lvOf(idx)==="easy" ? true : free >= 5 || ex < 45; return !go ? "roll" : p.jailFree > 0 ? "card" : p.money > 50+botReserve(idx)*.5 ? "pay" : "roll"; }
+function botJail(idx){ const p = G.players[idx], free = BOARD.filter((s,i) => s.price && G.owners[i]===-1).length; let ex = 0; for(let d=2;d<=12;d++){ const i = (JAIL+d)%N, o = G.owners[i]; if(o >= 0 && o!==idx) ex += rentFor(i,7)*(6-Math.abs(7-d))/36; } const go = lvOf(idx)==="easy" ? true : free >= 5 || ex < 45; return !go ? "roll" : p.jailFree > 0 ? "card" : p.money > 50+botReserve(idx)*.5 ? "pay" : "roll"; }
 /* Leilão ao vivo: todos veem os lances; o painel fica no lugar dos botões */
 function renderAuc(next){
   const a = G.au, box = $("auc"); if(!a){ if(!box.hidden){ box.hidden = true; $("dock").classList.remove("inauc"); insets(); } return; } const sq = BOARD[a.i], lead = G.players[a.lead]; if(box.hidden) World.focus(a.i,1.150,true); box.hidden = false; $("dock").classList.add("inauc");
@@ -562,8 +573,8 @@ const TWISTS = [
     return {title:"Loteria!", text:`${nm(idx)} acertou a quina e ganhou ${money(v)}!`, who:[idx]}; }},
   {run(){ const idx = byWorth()[0], v = pick([300,400,500]); if(pay(idx, v, -1)) G.pot = (G.pot || 0) + v;
     return {title:"Operação da Polícia Federal", text:`${nm(idx)}, o mais rico da mesa, pagou ${money(v)} de multa. O valor vai para o Pote do Feriadão.`, who:[idx], bad:true}; }},
-  {run(){ const who = aliveIdx(); who.forEach(idx => { const l = Math.round(G.players[idx].money * .15 / 10) * 10; if(l > 0) gain(idx, -l); });
-    return {title:"Crash na Bolsa", text:"Todo mundo perdeu 15% do dinheiro em caixa.", who, bad:true}; }},
+  {run(){ const who = aliveIdx(); who.forEach(idx => { const l = Math.round(G.players[idx].money * .15 / 10) * 10; if(l > 0) gain(idx, -l); }); G.stk = G.stk.map(v => Math.max(20,Math.round(v*.7/5)*5));
+    return {title:"Crash na Bolsa", text:"Todo mundo perdeu 15% do caixa e as ações caíram 30%.", who, bad:true}; }},
   {run(){ const owned = BOARD.map((x,i)=>i).filter(i => G.owners[i] >= 0 && BOARD[i].price); if(!owned.length) return null;
     const i = pick(owned), o = G.owners[i]; gain(o, 350); floatAt(i, "+R$ 350", "up");
     return {title:"Petróleo no terreno!", text:`Acharam petróleo em ${BOARD[i].name}. ${nm(o)} ganhou ${money(350)}!`, who:[o]}; }},
@@ -585,14 +596,63 @@ const TWISTS = [
     return {title:"Troca de lugares!", text:`${nm(a)} e ${nm(b)} trocaram de posição no tabuleiro.`, who:[a,b]}; }}
 ];
 async function rollEvent(){
-  const prev = G.event && G.event.id; G.event = Math.random() < .7 ? {id:pick(EVENTS.filter(e => e.id!==prev)).id} : null; const e = evOf(); renderAll(); insets(); if(e){ snd("event"); toast(`${e.title}: ${e.text}`,"#0b6477",2400); log(`Evento: ${e.title}. ${e.text}`,"s"); }
+  const prev = G.event && G.event.id; G.event = Math.random() < .7 ? {id:pick(EVENTS.filter(e => e.id!==prev)).id} : null; const e = evOf(); moveStocks(); renderAll(); insets(); if(e){ snd("event"); toast(`${e.title}: ${e.text}`,"#0b6477",2400); log(`Evento: ${e.title}. ${e.text}`,"s"); }
   if(G.round >= 2 && Math.random() < .4) for(const t of shuffle([...TWISTS])){ const r = t.run(); if(!r) continue; renderAll(); log(`${r.title}: ${r.text}`,r.bad?"b":"g"); snd(r.bad?"twistBad":"twistGood"); if(r.bad) World.shake(); const hs = G.over ? [] : r.who.filter(i => G.players[i].human); hs.filter(i => G.players[i].remote).forEach(i => dlg(i,{k:"info",tag:"Plantão",title:r.title,sub:r.text,fb:0})); if(hs.some(i => !G.players[i].remote)) await showSpec(viewer,{k:"info",tag:"Plantão",title:r.title,sub:r.text}); else toast(r.text,r.bad?"#c0392b":"#1f9d57",2600); break; }
   checkEnd();
 }
 
+/* ============================ BANCO, BOLSA E METAS ============================ */
+const LOAN_MAX = 1000, GOAL_PAY = 400, SHARE_MAX = 20, METRO_FARE = 100;
+const STOCKS = [{n:"VoaBrasil",t:"Aviação",c:"#2f6fc2"},{n:"Obra Forte",t:"Construção",c:"#c9731a"},{n:"Praia e Cia",t:"Turismo",c:"#12a594"}];
+const STOCK_EV = {greve:[-25,0,-5],boom:[5,20,8],crise:[-20,-20,-20],mutirao:[0,18,0],cimento:[0,-18,0],turismo:[12,0,20],carnaval:[8,0,16],junina:[0,0,12],copa:[15,5,18],eco:[5,0,14],virada:[0,0,10],apagao:[0,-8,-4]};
+const owned = idx => BOARD.map((s,i) => i).filter(i => G.owners[i]===idx);
+/* O banco empresta até 40% do valor dos seus imóveis, com teto */
+const credit = idx => Math.max(0,Math.min(LOAN_MAX,Math.floor(owned(idx).reduce((t,i) => t+BOARD[i].price,0)*.4/100)*100)-(G.players[idx].loan||0));
+const shareVal = idx => (G.players[idx].sh||[0,0,0]).reduce((t,n,k) => t+n*(G.stk||[0,0,0])[k],0);
+const GOALS = {
+  grupo:{t:"Fechar um grupo de cor",f:i => Object.keys(GROUPS).some(g => ownsGroup(i,g))}, obra:{t:"Erguer uma obra nível 5",f:i => owned(i).some(j => G.houses[j]===5)}, aero:{t:"Ter 3 aeroportos",f:i => RAILS.filter(j => G.owners[j]===i).length > 2},
+  oito:{t:"Ter 8 imóveis",f:i => owned(i).length > 7}, estadio:{t:"Ter 4 estádios",f:i => owned(i).filter(j => BOARD[j].stadium).length > 3}, caixa:{t:"Juntar R$ 3.000 em caixa",f:i => G.players[i].money >= 3000 && !G.players[i].loan}, cia:{t:"Ter 2 companhias",f:i => UTILS.filter(j => G.owners[j]===i).length > 1}, acoes:{t:"Ter 15 ações",f:i => (G.players[i].sh||[]).reduce((a,b) => a+b,0) > 14}, cores:{t:"Ter imóveis de 6 cores",f:i => new Set(owned(i).map(j => BOARD[j].group).filter(Boolean)).size > 5}
+};
+function setupExtras(){ G.players.forEach(p => { p.loan = p.loan||0; p.sh = p.sh||[0,0,0]; }); G.stk = G.stk||[100,100,100]; G.stp = G.stp||G.stk.slice(); G.goals = G.goals||shuffle(Object.keys(GOALS)).slice(0,3).map(k => ({k,by:-1})); }
+function checkGoals(){ if(G.over||G.guest) return; const order = G.players.map((p,i) => (G.turn+i)%G.players.length); G.goals.forEach(g => { if(g.by >= 0) return; const w = order.find(i => !G.players[i].bankrupt && GOALS[g.k].f(i)); if(w==null) return; const p = G.players[w]; g.by = w; gain(w,GOAL_PAY); snd("twistGood"); World.coins(p.pos,30); floatAt(p.pos,"Meta!","gold stamp"); log(`${p.name} cumpriu a meta "${GOALS[g.k].t}" e ganhou ${money(GOAL_PAY)}.`,"g"); toast(`Meta cumprida por ${p.name}: ${GOALS[g.k].t}. +${money(GOAL_PAY)}`,p.color,2600); renderAll(); }); }
+function moveStocks(){ const e = G.event && STOCK_EV[G.event.id]||[0,0,0]; G.stp = G.stk.slice(); G.stk = G.stk.map((v,k) => Math.max(20,Math.min(400,Math.round(v*(1+(Math.random()*.32-.16)+(100-v)/900+e[k]/100)/5)*5))); }
+function loanStep(idx, d){ const p = G.players[idx]; if(d > 0 ? credit(idx) < 100 : p.loan < 100 || p.money < 100) return; p.loan += d*100; gain(idx,d*100); snd(d > 0?"coin":"pay"); log(`${p.name} ${d > 0?"pegou":"devolveu"} ${money(100)} ${d > 0?"no":"ao"} banco.`); renderAll(); }
+function tradeStock(idx, k, q){ const p = G.players[idx], v = G.stk[k]; if(!v || !q) return; q = q > 0 ? Math.min(q,SHARE_MAX-p.sh[k],Math.floor(p.money/v)) : Math.max(q,-p.sh[k]); if(!q) return; p.sh[k] += q; gain(idx,-q*v); snd(q > 0?"buy":"coin"); log(`${p.name} ${q > 0?"comprou":"vendeu"} ${Math.abs(q)} ${Math.abs(q)===1?"ação":"ações"} da ${STOCKS[k].n} a ${money(v)}.`); renderAll(); }
+function openBank(){
+  if(!G || G.over) return; const idx = viewer, can = () => !G.over && !G.players[idx].bankrupt && (G.guest || loc(G.players[idx]));
+  return modal({title:"Banco",sub:"&nbsp;",dismiss:true,cls:"wide bank",buttons:[{label:"Fechar",value:1}],onMount:d => { const draw = () => { const p = G.players[idx], cr = credit(idx), ok = can(); d.querySelector(".sub").innerHTML = `${esc(p.name)}: <b>${money(p.money)}</b> em caixa`;
+    d.querySelector(".mbody").innerHTML = `<h4>Metas da partida</h4><div class="goals">${G.goals.map(g => { const w = G.players[g.by]; return `<div class="${w?"done":""}"${w?` style="--c:${w.color}"`:""}><b>${GOALS[g.k].t}</b><small>${w?`Cumprida por ${esc(w.name)}`:`O primeiro ganha ${money(GOAL_PAY)}`}</small></div>`; }).join("")}</div>
+      <h4>Empréstimo</h4><div class="loan"><div><b>${money(p.loan)}</b><small>${p.loan?`Juros de ${money(p.loan*.1)} a cada passagem pela Partida`:cr?`Você pode pegar até ${money(cr)}, a 10% por volta`:"Compre imóveis para ter crédito"}</small></div><button class="btn sm" data-a="loan" data-v="-1" ${ok && p.loan >= 100 && p.money >= 100?"":"disabled"}>Pagar 100</button><button class="btn sm main" data-a="loan" data-v="1" ${ok && cr >= 100?"":"disabled"}>Pegar 100</button></div>
+      <h4>Bolsa de valores</h4><div class="stocks">${STOCKS.map((s,k) => { const v = G.stk[k], o = G.stp[k]||v, u = v-o; return `<div style="--c:${s.c}"><p><b>${s.n}</b><small>${s.t}</small></p><p class="q"><b>${money(v)}</b><small class="${u > 0?"up":u < 0?"dn":""}">${u?(u > 0?"▲ ":"▼ ")+Math.abs(Math.round(u/o*100))+"%":"estável"}</small></p><p class="own2">${p.sh[k]?`Você tem ${p.sh[k]} (${money(p.sh[k]*v)})`:"Você não tem ações"}</p><span>${[[-5,"−5"],[-1,"−1"],[1,"+1"],[5,"+5"]].map(([q,t]) => `<button class="btn sm ${q > 0?"main":""}" data-a="stock" data-v="${k*100+q+50}" aria-label="${q > 0?"Comprar":"Vender"} ${Math.abs(q)} da ${s.n}" ${ok && (q > 0 ? p.money >= v && p.sh[k] < SHARE_MAX : p.sh[k] > 0)?"":"disabled"}>${t}</button>`).join("")}</span></div>`; }).join("")}</div><p class="tip">Os preços mudam a cada rodada. Greve derruba a VoaBrasil, mutirão anima a Obra Forte e feriado ajuda a Praia e Cia.</p>`;
+    d.querySelectorAll("[data-a]").forEach(b => b.onclick = () => { act(b.dataset.a,idx,+b.dataset.v); if(!G.guest) draw(); }); }; draw(); redraw = () => { if(d.isConnected) draw(); else redraw = null; }; }});
+}
+/* Robôs: pagam dívida quando sobra, compram ação barata e vendem cara */
+function botBank(idx){ const p = G.players[idx], r = botReserve(idx), l = lvOf(idx); while(p.loan >= 100 && p.money > r+260) loanStep(idx,-1); if(l==="easy" && Math.random() < .5) return; G.stk.forEach((v,k) => { if(p.sh[k] && (v >= 135 || p.money < 120)) tradeStock(idx,k,-p.sh[k]); else if(v <= (l==="hard"?88:75) && p.money > r+450 && G.round > 3) tradeStock(idx,k,Math.min(5,Math.floor((p.money-r-350)/v))); }); }
+
+/* ============================ METRÔ E ROLETA ============================ */
+const metroOpts = idx => G.players[idx].money < METRO_FARE ? [] : BOARD.map((s,i) => i).filter(i => BOARD[i].price && G.owners[i]===-1);
+async function metroStop(idx){
+  const p = G.players[idx], here = p.pos, other = METROS.find(i => i!==here); let v = -1; log(`${p.name} entrou no metrô.`); await T(260);
+  if(p.human) v = await W2(dlg(idx,{k:"metro",fb:-1})); else { const c = metroOpts(idx).map(i => ({i,g:valueIf(idx,i)-BOARD[i].price})).filter(x => p.money-METRO_FARE-BOARD[x.i].price > botReserve(idx)*.6).sort((a,b) => b.g-a.g)[0]; if(c && c.g > METRO_FARE+50) v = c.i; }
+  if(v===other){ toast(`${p.name} foi até o Metrô ${BOARD[other].s}`,p.color); p.pos = other; await W(World.fly(idx,other,p.color)); renderAll(); await T(300); return; }
+  if(!metroOpts(idx).includes(v)) return; if(pay(idx,METRO_FARE,-1)) G.pot = (G.pot||0)+METRO_FARE; toast(`${p.name} pegou o metrô até ${sn(v)}`,p.color,1600); snd("start"); p.pos = v; await W(World.fly(idx,v,p.color)); renderAll(); await landOn(idx);
+}
+const WHEEL = [{t:"+100",v:100,c:"#ffc93c"},{t:"Obra",a:"obra",c:"#2ea86b"},{t:"+300",v:300,c:"#38b8d8"},{t:"−150",v:-150,c:"#ff5a3c"},{t:"Pote",a:"pote",c:"#ffc93c"},{t:"Habeas",a:"hc",c:"#2ea86b"},{t:"+500",v:500,c:"#38b8d8"},{t:"Preso!",a:"jail",c:"#ff5a3c"}];
+/* A roda gira na tela de todos e para no setor k */
+function showWheel(k, name){ const b = $("wheel"), a = 360*(S.speed==="normal"?6:4)-(k*45+22.5); b.innerHTML = `<b>Roleta de ${esc(name)}</b><div class="wh"><i></i><div class="wd" style="background:conic-gradient(${WHEEL.map((w,j) => `${w.c} ${j*45}deg ${(j+1)*45}deg`).join(",")})">${WHEEL.map((w,j) => `<span style="transform:rotate(${j*45+22.5}deg)"><u>${w.t}</u></span>`).join("")}</div></div>`; b.hidden = false; const w = b.querySelector(".wd"); void w.offsetWidth; w.style.transform = `rotate(${a}deg)`; for(let t=0;t<16;t++) setTimeout(() => snd("step"),t*t*9); }
+async function roulette(idx){
+  const p = G.players[idx]; if(p.human) await W(ask(idx,"Gire a Roleta da Sorte.",[{label:"Girar a roleta",value:1,cls:"main big primary"}])); const k = Math.floor(Math.random()*8), w = WHEEL[k]; ev("w",idx,k); showWheel(k,p.name); await T(3300); $("wheel").hidden = true;
+  if(w.v > 0){ gain(idx,w.v); snd("coin"); World.coins(p.pos,18); floatAt(p.pos,"+"+money(w.v),"up"); log(`${p.name} ganhou ${money(w.v)} na roleta.`,"g"); }
+  else if(w.v){ await raise(idx,-w.v,"Roleta"); if(pay(idx,-w.v,-1)) G.pot = (G.pot||0)-w.v; floatAt(p.pos,"−"+money(-w.v),"down"); log(`${p.name} perdeu ${money(-w.v)} na roleta.`,"b"); }
+  else if(w.a==="jail"){ await sendToJail(idx); return; } else if(w.a==="hc"){ p.jailFree++; toast(`${p.name} ganhou um habeas corpus`,p.color); log(`${p.name} ganhou um habeas corpus na roleta.`,"g"); }
+  else if(w.a==="pote"){ const v = Math.max(100,G.pot||0); G.pot = 0; gain(idx,v); snd("win"); World.coins(p.pos,30); toast(`${p.name} levou o pote: ${money(v)}!`,p.color,2000); log(`${p.name} levou ${money(v)} do pote na roleta.`,"g"); }
+  else { const full = i => ownsGroup(idx,BOARD[i].group), l = owned(idx).filter(i => BOARD[i].type==="prop" && !G.mortgaged[i] && (full(i) ? G.houses[i] < 5 && G.houses[i] <= Math.min(...groupHouses(BOARD[i].group)) : G.houses[i] < 2)).sort((a,b) => baseRent(b)-baseRent(a)); if(l.length){ G.houses[l[0]]++; snd("build"); World.beam(l[0],p.color); toast(`Obra grátis para ${p.name} em ${sn(l[0])}`,p.color,1800); log(`${p.name} ganhou ${buildName(l[0],G.houses[l[0]])} em ${BOARD[l[0]].name}.`,"g"); } else { gain(idx,200); log(`${p.name} não tinha onde construir e recebeu ${money(200)}.`,"g"); } }
+  renderAll(); await T(700);
+}
+
 /* ============================ DUELO 1x1 ============================
    Partida curta para dois: escolha inicial de imóveis, movimento com decisão e três golpes de uso único. */
-const DUEL = {cash:1200, limit:12, goal:3};
+const DUEL = {cash:1300, limit:15, goal:3};
 const GOLPES = {
   olho:{n:"Olho Clínico", d:"Compre qualquer imóvel livre do tabuleiro pelo preço normal."},
   tomada:{n:"Tomada Hostil", d:"Leve um imóvel sem obras do rival pagando o dobro do preço a ele."},
@@ -608,7 +668,7 @@ function openDuel(){
   const draw = () => { const box = el.querySelector(".mbody"), pc = [S.slots[0].piece,S.slots[1].piece];
     box.innerHTML = `<div class="vs"><div style="--c:${PCOLORS[0]}"><img src="${World.thumb.piece[pc[0]]}" alt=""><input id="d1" maxlength="12" aria-label="Seu nome" value="${esc(D.n1)}" autocomplete="off"></div><b>x</b><div style="--c:${PCOLORS[1]}"><img src="${World.thumb.piece[pc[1]]}" alt=""><input id="d2" maxlength="12" aria-label="Nome do rival" value="${D.foe==="bot"?"Lúcia":esc(D.n2)}" ${D.foe==="bot"?"disabled":""} autocomplete="off"></div></div>
       <div class="opts"><div><h4>Rival</h4>${seg("foe",[["bot","Robô"],["human","Pessoa aqui"]])}</div>${D.foe==="bot"?`<div><h4>Dificuldade</h4>${seg("level",Object.entries(LEVELS).map(([k,v]) => [k,v.label]))}</div>`:""}</div>
-      <p class="tip">12 rodadas. Vence quem completar 3 grupos de cor, falir o rival ou terminar mais rico.</p><div class="golpes">${Object.values(GOLPES).map(g => `<p><b>${g.n}</b> ${g.d}</p>`).join("")}</div>`;
+      <p class="tip">15 rodadas. Vence quem completar 3 grupos de cor, falir o rival ou terminar mais rico.</p><div class="golpes">${Object.values(GOLPES).map(g => `<p><b>${g.n}</b> ${g.d}</p>`).join("")}</div>`;
     box.querySelector("#d1").oninput = e => { D.n1 = e.target.value; }; box.querySelector("#d2").oninput = e => { D.n2 = e.target.value; };
     box.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { D[b.dataset.s] = b.dataset.v; draw(); }); };
   modal({title:"Duelo 1x1",dismiss:true,cls:"wide",buttons:[{label:"Voltar",value:false},{label:"Começar duelo",value:"go",cls:"main"}],onMount:d => { el = d; draw(); }}).then(v => { if(v!=="go") return; lsSet("magnata.duel",JSON.stringify(D)); duelStart(D); });
@@ -626,14 +686,14 @@ async function duelDraft(){
   viewer = Math.max(0,G.players.findIndex(loc)); renderAll();
 }
 /* Onde cada dado leva: o jogador escolhe entre A, B e a soma */
-function stepValue(idx, n){ const p = G.players[idx], i = (p.pos+n)%40, sq = BOARD[i], o = G.owners[i]; let v = p.pos+n >= 40 ? 200 : 0;
+function stepValue(idx, n){ const p = G.players[idx], i = (p.pos+n)%N, sq = BOARD[i], o = G.owners[i]; let v = p.pos+n >= N ? START_PAY : 0;
   if(sq.type==="tax") v -= sq.amount; else if(sq.type==="gotojail") v -= 160; else if(sq.type==="free") v += G.pot||0; else if(sq.price){ if(o===-1) v += p.money >= sq.price ? Math.max(10,valueIf(idx,i)-sq.price*.8) : -20; else if(o!==idx) v -= G.pw[idx].on ? 0 : rentFor(i,G.lastRoll)*1.2; else v += 15; } return v; }
 async function duelSteps(idx, a, b){
   const p = G.players[idx], o = [...new Set([a,b,a+b])];
   if(!p.human){ const n = o.sort((x,y) => stepValue(idx,y)-stepValue(idx,x))[lvOf(idx)==="easy" && Math.random() < .4 ? o.length-1 : 0]; if(n!==a+b) log(`${p.name} preferiu andar ${n}.`); return n; }
-  const info = n => { const i = (p.pos+n)%40, sq = BOARD[i], w = G.owners[i]; return sq.price ? w===-1 ? money(sq.price) : w===idx ? "seu" : G.mortgaged[i] ? "hipotecado" : "−"+money(rentFor(i,G.lastRoll)) : sq.type==="tax" ? "−"+money(sq.amount) : ""; };
-  o.forEach(n => World.beam((p.pos+n)%40,p.color)); setMsg("Ande um dado, o outro ou a soma.");
-  return W2(new Promise(res => { setActions(o.map(n => { const i = (p.pos+n)%40, sq = BOARD[i], bad = info(n)[0]==="−"; return {cls:"step"+(n===a+b?" primary":""),label:`<em>${n}</em><span>${esc(sq.s||sq.name)}<small class="${bad?"neg":""}">${info(n)}</small></span>`,fn:() => { setActions([]); res(n); }}; })); }));
+  const info = n => { const i = (p.pos+n)%N, sq = BOARD[i], w = G.owners[i]; return sq.price ? w===-1 ? money(sq.price) : w===idx ? "seu" : G.mortgaged[i] ? "hipotecado" : "−"+money(rentFor(i,G.lastRoll)) : sq.type==="tax" ? "−"+money(sq.amount) : ""; };
+  o.forEach(n => World.beam((p.pos+n)%N,p.color)); setMsg("Ande um dado, o outro ou a soma.");
+  return W2(new Promise(res => { setActions(o.map(n => { const i = (p.pos+n)%N, sq = BOARD[i], bad = info(n)[0]==="−"; return {cls:"step"+(n===a+b?" primary":""),label:`<em>${n}</em><span>${esc(sq.s||sq.name)}<small class="${bad?"neg":""}">${info(n)}</small></span>`,fn:() => { setActions([]); res(n); }}; })); }));
 }
 const golpeTargets = (idx,k) => BOARD.map((s,i) => i).filter(i => BOARD[i].price && (k==="olho" ? G.owners[i]===-1 && G.players[idx].money >= BOARD[i].price : G.owners[i]===rival(idx) && !G.houses[i] && G.players[idx].money >= BOARD[i].price*2));
 async function golpe(idx, k, i){
@@ -648,7 +708,7 @@ async function duelPower(idx){
   if(!p.human){ if(pw.used===G.round || lvOf(idx)==="easy" && Math.random() < .6) return; const near = i => { const s = BOARD[i]; return s.group && groupSquares(s.group).every(j => j===i || G.owners[j]===idx); };
     const t1 = pw.tomada ? golpeTargets(idx,"tomada").filter(i => near(i) && p.money-BOARD[i].price*2 > 60)[0] : null, t2 = pw.olho ? golpeTargets(idx,"olho").filter(i => near(i) && p.money-BOARD[i].price > 60)[0] : null;
     if(t2!=null) return golpe(idx,"olho",t2); if(t1!=null) return golpe(idx,"tomada",t1);
-    if(pw.escudo && !pw.on){ let w = 0; for(let d=1;d<=12;d++){ const i = (p.pos+d)%40; if(G.owners[i]===rival(idx)) w = Math.max(w,rentFor(i,7)); } if(w > Math.max(120,p.money*.3)) return golpe(idx,"escudo"); } return; }
+    if(pw.escudo && !pw.on){ let w = 0; for(let d=1;d<=12;d++){ const i = (p.pos+d)%N; if(G.owners[i]===rival(idx)) w = Math.max(w,rentFor(i,7)); } if(w > Math.max(120,p.money*.3)) return golpe(idx,"escudo"); } return; }
   while(true){ const n = pw.used===G.round ? 0 : pw.olho+pw.tomada+pw.escudo;
     const v = await W2(ask(idx,`${pw.on?"Escudo ativo. ":""}Seus grupos: ${fullGroups(idx).length} de ${DUEL.goal}.`,[{label:n?`Golpes (${n})`:"Sem golpe agora",value:2,cls:"big",disabled:!n},{label:"Rolar dados",d:1,value:1,cls:"main big primary"}])); if(v===1) return;
     const k = await W2(modal({title:"Golpes",sub:"Cada um vale uma vez por partida. Só um por rodada.",dismiss:true,cls:"wide",body:`<div class="golpes pickg">${Object.entries(GOLPES).map(([k,g]) => `<button data-k="${k}" ${pw[k] && (k==="escudo" || golpeTargets(idx,k).length)?"":"disabled"}><b>${g.n}</b> ${pw[k]?g.d:"Já usado."}</button>`).join("")}</div>`,buttons:[{label:"Voltar",value:0}],onMount:(d,close) => d.querySelectorAll("[data-k]").forEach(b => b.onclick = () => close(b.dataset.k))}));
@@ -667,7 +727,7 @@ const NET = {room:null, role:"", gid:"", ring:[], n:0, q:[], qid:Date.now(), sea
 const PID = (() => { let v = lsGet("magnata.pid"); if(!/^[a-z0-9]{8,16}$/.test(v||"")){ v = Math.random().toString(36).slice(2,12).padEnd(10,"x"); lsSet("magnata.pid",v); } return v; })();
 const bytes = o => new TextEncoder().encode(JSON.stringify(o)).length, isHost = () => NET.role==="host", isGuest = () => NET.role==="guest";
 let netP = null;
-const IN_CLAUDE = !!(window.claude && window.claude.use);
+const IN_CLAUDE = !!(window.claude && window.claude.use) || /(^|\.)claude/.test(location.hostname);
 function netClose(){ if(NET.room && NET.room.close){ NET.room.close(); NET.room = null; netP = null; NET.code = ""; } }
 /* No site, abre a mesa pelo código (ou cria uma); dentro do Claude, usa a sala da própria página */
 function netOpen(code){ if(!IN_CLAUDE){ if(NET.room && code && NET.code===code) return Promise.resolve(NET.room); netClose(); return (code ? Link.openTable(code) : Link.newTable()).then(r => { if(!r) return null; sent = {}; NET.room = r; NET.code = r.code; r.onPeers(() => netTick()); let was = true; r.onConnection(c => { if(NET.room!==r || c===was) return; was = c; if(NET.role) toast(c?"Conexão de volta":"Sem conexão. Tentando de novo…","#33546b",1500); if(c) touch(); }); return r; }).catch(e => { console.error(e); return null; }); }
@@ -683,11 +743,11 @@ function ev(...a){ if(!isHost()) return; NET.ring.push([++NET.n,...a]); if(NET.r
 let tch = 0; function touch(){ if(!isHost() || tch) return; tch = setTimeout(() => { tch = 0; flush(); },45); }
 function flush(){
   if(!isHost()) return; const h = {g:NET.gid, name:clip(NET.me.name,12), st:G&&G.gid===NET.gid?(G.over?"over":"play"):"open", seats:NET.seats.map(s => [s.pid,s.name,s.piece]), hp:NET.me.piece}; if(!G || G.gid!==NET.gid) return say({h,s:null,e:null,q:null});
-  const s = {g:NET.gid,t:G.turn,r:G.round,L:G.limit,lv:G.level,sp:S.speed,o:G.owners.map(x => x<0?"-":x).join(""),h:G.houses.join(""),m:G.mortgaged.map(x => x?1:0).join(""),P:G.players.map(p => [p.money,p.pos,p.jail,p.jailFree,p.bankrupt?1:0,p.human?1:0,p.away?1:0]),N:G.players.map(p => [p.name,p.piece,p.remote||""]),pot:G.pot,ev:G.event?G.event.id:"",ov:G.over?1:0,why:G.why||"",lr:G.lastRoll,msg:clip($("msg").textContent,90),A:G.au||null};
+  const s = {g:NET.gid,t:G.turn,r:G.round,L:G.limit,lv:G.level,sp:S.speed,o:G.owners.map(x => x<0?"-":x).join(""),h:G.houses.join(""),m:G.mortgaged.map(x => x?1:0).join(""),P:G.players.map(p => [p.money,p.pos,p.jail,p.jailFree,p.bankrupt?1:0,p.human?1:0,p.away?1:0,p.loan,...p.sh]),N:G.players.map(p => [p.name,p.piece,p.remote||""]),pot:G.pot,K:G.stk,Kp:G.stp,M:G.goals.map(g => [g.k,g.by]),ev:G.event?G.event.id:"",ov:G.over?1:0,why:G.why||"",lr:G.lastRoll,msg:clip($("msg").textContent,90),A:G.au||null};
   const q = NET.q.map(x => x.spec), base = bytes({pid:PID,h,s,q}); let e = NET.ring.slice(); while(e.length && base+bytes(e) > 3700) e.shift(); say({h,s,q,e});
 }
 function hostTick(){
-  if(!G || G.gid!==NET.gid){ NET.seats = NET.seats.filter(s => online(s.pid)); others().forEach(p => { const d = p.presence, pid = clip(d.pid,16); if(d.join!==NET.gid || !pid) return; const nm2 = clip(d.name,12).trim()||"Visitante", pc = PIECES.includes(d.piece)?d.piece:"gato", s = NET.seats.find(x => x.pid===pid); if(s){ s.name = nm2; s.want = pc; } else if(NET.seats.length < 3) NET.seats.push({pid,name:nm2,piece:pc,want:pc}); }); { const u = new Set([NET.me.piece]); NET.seats.forEach(s => { s.piece = u.has(s.want) ? PIECES.find(x => !u.has(x)) : s.want; u.add(s.piece); }); } flush(); return; }
+  if(!G || G.gid!==NET.gid){ NET.seats = NET.seats.filter(s => online(s.pid)); others().forEach(p => { const d = p.presence, pid = clip(d.pid,16); if(d.join!==NET.gid || !pid) return; const nm2 = clip(d.name,12).trim()||"Visitante", pc = PIECES.includes(d.piece)?d.piece:"gato", s = NET.seats.find(x => x.pid===pid); if(s){ s.name = nm2; s.want = pc; } else if(NET.seats.length < MAXP-1) NET.seats.push({pid,name:nm2,piece:pc,want:pc}); }); { const u = new Set([NET.me.piece]); NET.seats.forEach(s => { s.piece = u.has(s.want) ? PIECES.find(x => !u.has(x)) : s.want; u.add(s.piece); }); } flush(); return; }
   others().forEach(p => { const d = p.presence, idx = G.players.findIndex(x => x.remote && x.remote===d.pid); if(idx < 0 || d.join!==NET.gid) return;
     if(d.r && typeof d.r==="object") NET.q.slice().forEach(x => { if(x.to===idx && Object.hasOwn(d.r,x.spec.id) && x.ok(d.r[x.spec.id])) settle(x,d.r[x.spec.id]); });
     if(Array.isArray(d.c)) d.c.forEach(c => { if(Array.isArray(c) && Number.isFinite(c[0]) && c[0] > (NET.seen[d.pid]||0)){ NET.seen[d.pid] = c[0]; try{ command(idx,c[1],c[2]); }catch(e){ console.error(e); } } }); });
@@ -697,11 +757,11 @@ function settle(x, v){ NET.q = NET.q.filter(y => y!==x); clearInterval(x.t); if(
 function prompt(to, spec, ok = () => true){ return new Promise(res => { const p = G.players[to], x = {to,res,ok,spec:{...spec,id:"q"+(++NET.qid),to}}; let gone = 0, tm = 0; NET.q.push(x); touch();
   x.t = setInterval(() => { tm++; gone = online(p.remote) ? 0 : gone+1; if(gone > 25) return away(to); if(tm===45 && spec.k!=="info" && !x.btn && $("actions").hidden){ x.btn = true; setActions([{label:`Robô joga por ${esc(p.name)}`,fn:() => away(to)}]); } },1000); }); }
 function away(idx){ const p = G.players[idx]; if(!p.remote || p.away) return; p.human = false; p.away = true; toast(`${p.name} saiu. O robô assume.`,p.color,2200); log(`${p.name} ficou ausente e o robô assumiu.`); NET.q.filter(x => x.to===idx).forEach(x => settle(x,x.spec.fb)); renderAll(); }
-const okProps = a => Array.isArray(a) && a.length <= 28 && a.every(i => Number.isInteger(i) && i >= 0 && i < 40) ? [...new Set(a)] : null;
+const okProps = a => Array.isArray(a) && a.length <= 43 && a.every(i => Number.isInteger(i) && i >= 0 && i < N) ? [...new Set(a)] : null;
 const okSide = s => { const p = s && okProps(s.props); return p && Number.isInteger(s.cash) && s.cash >= 0 ? {props:p,cash:s.cash,card:!!s.card} : null; };
 function command(idx, op, a){
   const p = G.players[idx]; if(op==="m"){ if(EMOTES[a]) bubble(idx,a); return; } if(G.over || p.bankrupt) return; if(p.away){ p.away = false; p.human = true; toast(`${p.name} voltou ao jogo`,p.color); renderAll(); } if(op==="back") return;
-  if(op==="trade"){ const g = a && okSide(a.give), h = a && okSide(a.get); if(g && h && Number.isInteger(a.to) && G.players[a.to] && a.to!==idx) propose(idx,a.to,g,h); return; } if(Number.isInteger(a) && BOARD[a]) doAct(op,idx,a);
+  if(op==="trade"){ const g = a && okSide(a.give), h = a && okSide(a.get); if(g && h && Number.isInteger(a.to) && G.players[a.to] && a.to!==idx) propose(idx,a.to,g,h); return; } if(Number.isInteger(a) && a > -2 && a < 1000) doAct(op,idx,a);
 }
 
 /* ---------- quem está em outro aparelho ---------- */
@@ -714,22 +774,23 @@ function guestTick(){
   if(NET.peer && NET.peer!==hp.peer) NET.last = 0; NET.peer = hp.peer; const fresh = (d.e||[]).filter(e => Array.isArray(e) && e[0] > NET.last); if(fresh.length){ NET.last = fresh[fresh.length-1][0]; NET.queue.push(...fresh); } NET.st = d.s; NET.pq = Array.isArray(d.q) ? d.q : []; pump();
 }
 function joinTable(s, me){
-  G = {gid:s.g, guest:true, players:s.N.slice(0,4).map((n,i) => ({name:clip(n[0],12),piece:PIECES.includes(n[1])?n[1]:"gato",color:PCOLORS[i],remote:n[2],human:true,money:s.P[i][0],pos:s.P[i][1]%40||0,jail:0,jailFree:0,bankrupt:false,delta:0,dt:0})), owners:new Array(40).fill(-1), houses:new Array(40).fill(0), mortgaged:new Array(40).fill(false), turn:0, round:s.r, over:false, level:s.lv, limit:s.L, pot:0, event:null, hist:[], lastRoll:0};
+  G = {gid:s.g, guest:true, players:s.N.slice(0,MAXP).map((n,i) => ({name:clip(n[0],12),piece:PIECES.includes(n[1])?n[1]:"gato",color:PCOLORS[i],remote:n[2],human:true,money:s.P[i][0],pos:s.P[i][1]%N||0,jail:0,jailFree:0,bankrupt:false,delta:0,dt:0})), owners:new Array(N).fill(-1), houses:new Array(N).fill(0), mortgaged:new Array(N).fill(false), turn:0, round:s.r, over:false, level:s.lv, limit:s.L, pot:0, event:null, hist:[], lastRoll:0};
   viewer = me; readState(s); G.resumed = s.r > 1; enterTable();
 }
 function readState(s){
-  const num = (v,d=0) => Number.isFinite(v) ? v : d; for(let i=0;i<40;i++){ const o = String(s.o)[i]; G.owners[i] = o==="-"||!G.players[+o] ? -1 : +o; G.houses[i] = Math.min(5,+String(s.h)[i]||0); G.mortgaged[i] = String(s.m)[i]==="1"; }
-  G.players.forEach((p,i) => { const q = s.P[i]||[]; if(num(q[0])!==p.money){ p.delta = num(q[0])-p.money; p.dt = Date.now(); } p.money = num(q[0]); p.pos = Math.abs(num(q[1]))%40; p.jail = num(q[2]); p.jailFree = num(q[3]); p.bankrupt = !!q[4]; p.human = !!q[5]; p.away = !!q[6]; }); if(s.r > G.round) G.hist.push(G.players.map((p,i) => p.bankrupt?0:netWorth(i)));
+  const num = (v,d=0) => Number.isFinite(v) ? v : d; for(let i=0;i<N;i++){ const o = String(s.o)[i]; G.owners[i] = o==="-"||!G.players[+o] ? -1 : +o; G.houses[i] = Math.min(5,+String(s.h)[i]||0); G.mortgaged[i] = String(s.m)[i]==="1"; }
+  G.players.forEach((p,i) => { const q = s.P[i]||[]; if(num(q[0])!==p.money){ p.delta = num(q[0])-p.money; p.dt = Date.now(); } p.money = num(q[0]); p.pos = Math.abs(num(q[1]))%N; p.jail = num(q[2]); p.jailFree = num(q[3]); p.bankrupt = !!q[4]; p.human = !!q[5]; p.away = !!q[6]; p.loan = num(q[7]); p.sh = [num(q[8]),num(q[9]),num(q[10])]; }); G.stk = [0,1,2].map(k => num((s.K||[])[k],100)); G.stp = [0,1,2].map(k => num((s.Kp||[])[k],100)); G.goals = (Array.isArray(s.M)?s.M:[]).filter(m => Array.isArray(m) && Object.hasOwn(GOALS,m[0])).slice(0,3).map(m => ({k:m[0],by:G.players[m[1]]?m[1]:-1})); if(s.r > G.round) G.hist.push(G.players.map((p,i) => p.bankrupt?0:netWorth(i)));
   G.turn = Math.min(G.players.length-1,num(s.t)); G.round = num(s.r,1); G.limit = num(s.L); G.level = LEVELS[s.lv]?s.lv:"normal"; G.pot = num(s.pot); G.event = EVENTS.some(e => e.id===s.ev) ? {id:s.ev} : null; G.lastRoll = num(s.lr); G.au = s.A && BOARD[s.A.i] ? s.A : null; G.sp = s.sp;
 }
 async function pump(){
   if(NET.busy) return; NET.busy = true; const g = G;
   try{ while(G===g && (NET.queue.length || NET.st)){
-      while(NET.queue.length && G===g){ const e = NET.queue.shift(), k = e[1], a = e.slice(2), late = NET.queue.length > 34, P = i => G.players[i]; World.setSpeed(late?.15:NET.queue.length > 16?.5:G.sp==="fast"?.5:1);
+      while(NET.queue.length && G===g){ const e = NET.queue.shift(), k = e[1], a = e.slice(2), late = NET.queue.length > 34, P = i => G.players[i]; World.setSpeed(late?.15:NET.queue.length > 16?.4:PACE[G.sp]||1);
         if(k==="r"){ setTurn(); $("dres").hidden = true; World.overview(); snd("dice"); await World.roll(+a[0]||1,+a[1]||1,() => snd("land")); $("dres").hidden = false; $("dres").innerHTML = `${+a[0]} + ${+a[1]} = <b>${+a[0]+ +a[1]}</b>`; }
-        else if(k==="h" && P(a[0])){ P(a[0]).pos = a[1]%40; const h = World.hop(a[0],a[1]%40,Math.min(200,+a[2]||150)); if(a[0]===viewer) World.followTok(viewer); await h; snd("step"); }
-        else if(k==="y" && P(a[0])){ P(a[0]).pos = a[1]%40; await World.fly(a[0],a[1]%40,P(a[0]).color); } else if(k==="L" && P(a[0])){ World.landFx(a[0],P(a[0]).color); snd("land"); }
-        else if(k==="b" && BOARD[a[0]]) World.beam(a[0],PCOLORS[a[1]]||"#ff5a3c"); else if(k==="c") World.coins(a[0]%40,Math.min(40,+a[1]||10)); else if(k==="x") World.transfer(a[0],a[1],Math.min(24,+a[2]||8)); else if(k==="k") World.shake(); else if(k==="t") toast(clip(a[0],140),/^#[0-9a-f]{6}$/i.test(a[1])?a[1]:"#0b6477",Math.min(3000,+a[2]||1500)); else if(k==="l") log(clip(a[0],220),/^[gbs]$/.test(a[1])?a[1]:""); else if(k==="s" && SND[a[0]]) snd(a[0]); else if(k==="f" && BOARD[a[0]]) floatAt(a[0],clip(a[1],30),/^[a-z ]*$/.test(a[2]||"")?a[2]:""); else if(k==="m" && P(a[0]) && EMOTES[a[1]]) bubble(a[0],a[1]);
+        else if(k==="h" && P(a[0])){ P(a[0]).pos = a[1]%N; const h = World.hop(a[0],a[1]%N,Math.min(200,+a[2]||150)); if(a[0]===viewer) World.followTok(viewer); else World.watch(a[0]); await h; snd("step"); }
+        else if(k==="y" && P(a[0])){ P(a[0]).pos = a[1]%N; await World.fly(a[0],a[1]%N,P(a[0]).color); } else if(k==="L" && P(a[0])){ World.landFx(a[0],P(a[0]).color); snd("land"); }
+        else if(k==="b" && BOARD[a[0]]) World.beam(a[0],PCOLORS[a[1]]||"#ff5a3c"); else if(k==="c") World.coins(a[0]%N,Math.min(40,+a[1]||10)); else if(k==="x") World.transfer(a[0],a[1],Math.min(24,+a[2]||8)); else if(k==="k") World.shake(); else if(k==="t") toast(clip(a[0],140),/^#[0-9a-f]{6}$/i.test(a[1])?a[1]:"#0b6477",Math.min(3000,+a[2]||1500)); else if(k==="l") log(clip(a[0],220),/^[gbs]$/.test(a[1])?a[1]:""); else if(k==="s" && SND[a[0]]) snd(a[0]); else if(k==="f" && BOARD[a[0]]) floatAt(a[0],clip(a[1],30),/^[a-z ]*$/.test(a[2]||"")?a[2]:""); else if(k==="m" && P(a[0]) && EMOTES[a[1]]) bubble(a[0],a[1]);
+        else if(k==="w" && P(a[0]) && WHEEL[a[1]]){ showWheel(a[1],P(a[0]).name); setTimeout(() => { $("wheel").hidden = true; },3300*(PACE[G.sp]||1)); }
         else if(k==="C" && a[0]!==viewer){ const c = $("cardx"); c.innerHTML = cardHTML(a[1]==="chest"?"chest":"chance",clip(a[2],160)); c.hidden = false; setTimeout(() => { c.hidden = true; },1700); } }
       const s = NET.st; NET.st = null; if(!s || G!==g) continue; readState(s); renderAll(); setTurn(); setMsg(clip(s.msg,90)); World.setTime((G.round-1)/3); if(!NET.asking) renderAuc(); if(redraw) redraw();
       if(s.ov && !G.over){ finish(clip(s.why,12)); break; } NET.pq.filter(q => q && q.to===viewer && typeof q.id==="string" && !NET.done.has(q.id)).forEach(q => { NET.done.add(q.id); askMe(q); });
@@ -750,7 +811,7 @@ const seatRow = (s,i,tag) => `<div class="seat" style="--c:${PCOLORS[i]}"><span 
 async function openOnline(){ if(!IN_CLAUDE) return openByCode();
   const me = NET.me = {name:S.slots[0].name==="Você"?"":S.slots[0].name, piece:S.slots[0].piece}; let el, box; const wait = modal({title:"Jogar online",sub:"Conectando…",dismiss:true,buttons:[{label:"Voltar",value:0}],onMount:(d,c) => { box = c; }}); let left = false; wait.then(v => { if(v!=="ok") left = true; }); const r = await netOpen(); if(left) return; box("ok");
   if(!r) return modal({title:"Online indisponível aqui",sub:"Abra o jogo pelo link do Claude, com a sua conta conectada. Quem você convidar também precisa entrar com uma conta do Claude.",dismiss:true,buttons:[{label:"Entendi",value:1,cls:"main"}]});
-  let pick2 = null; const list = () => { const l = others().filter(p => p.presence.h && typeof p.presence.h.g==="string"), b = el.querySelector("#mesas"); if(!b) return; if(paint(b,l.map((p,i) => { const h = p.presence.h, st = Array.isArray(h.seats)?h.seats:[], mine = st.some(x => x[0]===PID), can = mine || (h.st==="open" && st.length < 3); return `<div class="seat" style="--c:${PCOLORS[i%4]}"><span class="av">${face({piece:h.hp})}</span><b>Mesa de ${esc(clip(h.name,12))}</b><small>${h.st==="open"?`${st.length+1} de 4 jogadores`:"Partida em andamento"}</small><button class="btn sm main" data-g="${esc(clip(h.g,24))}" ${can?"":"disabled"}>${mine&&h.st!=="open"?"Voltar":"Entrar"}</button></div>`; }).join("")||'<p class="desc">Nenhuma mesa aberta agora. Crie a sua e convide a turma.</p>')) b.querySelectorAll("[data-g]").forEach(x => x.onclick = () => { pick2 = x.dataset.g; saveMe(); x.closest(".dlg").dataset.go = "1"; closeIt("join"); }); }; let closeIt; const saveMe = () => { me.name = clip(el.querySelector("#myname").value,12).trim()||"Jogador"; S.slots[0].name = me.name; S.slots[0].piece = me.piece; lsSet("magnata.settings",JSON.stringify(S)); };
+  let pick2 = null; const list = () => { const l = others().filter(p => p.presence.h && typeof p.presence.h.g==="string"), b = el.querySelector("#mesas"); if(!b) return; if(paint(b,l.map((p,i) => { const h = p.presence.h, st = Array.isArray(h.seats)?h.seats:[], mine = st.some(x => x[0]===PID), can = mine || (h.st==="open" && st.length < MAXP-1); return `<div class="seat" style="--c:${PCOLORS[i%6]}"><span class="av">${face({piece:h.hp})}</span><b>Mesa de ${esc(clip(h.name,12))}</b><small>${h.st==="open"?`${st.length+1} de ${MAXP} jogadores`:"Partida em andamento"}</small><button class="btn sm main" data-g="${esc(clip(h.g,24))}" ${can?"":"disabled"}>${mine&&h.st!=="open"?"Voltar":"Entrar"}</button></div>`; }).join("")||'<p class="desc">Nenhuma mesa aberta agora. Crie a sua e convide a turma.</p>')) b.querySelectorAll("[data-g]").forEach(x => x.onclick = () => { pick2 = x.dataset.g; saveMe(); x.closest(".dlg").dataset.go = "1"; closeIt("join"); }); }; let closeIt; const saveMe = () => { me.name = clip(el.querySelector("#myname").value,12).trim()||"Jogador"; S.slots[0].name = me.name; S.slots[0].piece = me.piece; lsSet("magnata.settings",JSON.stringify(S)); };
   const v = await modal({title:"Jogar online",dismiss:true,buttons:[{label:"Voltar",value:0},{label:"Criar mesa",value:"host",cls:"main",id:"mk"}],body:`<div class="slot" style="--c:${PCOLORS[0]}"><button class="av" id="mypc" aria-label="Trocar peão"></button><input id="myname" maxlength="12" placeholder="Seu nome" aria-label="Seu nome" autocomplete="off"><small>Toque no peão para trocar</small></div><h4 class="mt">Mesas abertas</h4><div id="mesas"></div>${inviteHTML}`,onMount:(d,c) => { el = d; closeIt = c; d.querySelector("#myname").value = me.name; const pc = d.querySelector("#mypc"), dr = () => { pc.innerHTML = face(me); }; dr(); pc.onclick = () => { me.piece = PIECES[(PIECES.indexOf(me.piece)+1)%PIECES.length]; dr(); }; d.querySelector("#mk").addEventListener("click",saveMe,true); NET.watch = list; list(); }}); NET.watch = null;
   if(v==="host") hostLobby(); else if(v==="join" && pick2) joinLobby(pick2);
 }
@@ -768,18 +829,18 @@ async function openByCode(code){
 }
 const offline = () => modal({title:"Sem conexão com a mesa",sub:"Confira a internet e tente de novo. Redes de empresa podem bloquear o jogo online; os dados móveis costumam resolver.",dismiss:true,buttons:[{label:"Jogar offline",value:0},{label:"Tentar de novo",value:1,cls:"main"}]}).then(v => { if(v) openOnline(); });
 async function joinCode(code){
-  NET.me = NET.me || {name:S.slots[0].name,piece:S.slots[0].piece}; let full = false; const host = () => others().map(p => p.presence.h).find(h => h && typeof h.g==="string" && (Array.isArray(h.seats)?h.seats:[]).some(x => x[0]===PID) && h.st!=="over") || others().map(p => p.presence.h).find(h => { if(!h || typeof h.g!=="string" || h.st==="over") return false; if(h.st==="open" && (h.seats||[]).length < 3) return true; full = true; return false; });
+  NET.me = NET.me || {name:S.slots[0].name,piece:S.slots[0].piece}; let full = false; const host = () => others().map(p => p.presence.h).find(h => h && typeof h.g==="string" && (Array.isArray(h.seats)?h.seats:[]).some(x => x[0]===PID) && h.st!=="over") || others().map(p => p.presence.h).find(h => { if(!h || typeof h.g!=="string" || h.st==="over") return false; if(h.st==="open" && (h.seats||[]).length < MAXP-1) return true; full = true; return false; });
   const g = await busy("Procurando a mesa",async out => { const r = await netOpen(code); if(!r) return "rede"; for(let k=0;k<75 && !out();k++){ const h = host(); if(h) return h; if(full && k > 15) return "cheia"; await sleep(200); } return ""; });
   if(g===CANCEL) return netClose(); if(g==="rede") return offline(); if(!g || g==="cheia"){ netClose(); return modal({title:g?"Mesa ocupada":"Mesa não encontrada",sub:g?"A partida já começou ou não há mais vagas.":"Confira o código e veja se quem criou a mesa está com o jogo aberto.",dismiss:true,buttons:[{label:"Voltar",value:1,cls:"main"}]}).then(() => openOnline()); }
   lsSet("magnata.mesa",JSON.stringify({c:code,t:Date.now()})); joinLobby(g.g);
 }
 const inviteHTML = `<div class="tip inv"><b>Como convidar</b><span>Toque em Compartilhar, convide pelo e-mail e peça para a pessoa abrir o link com a conta dela do Claude.</span><claude-share hidden><button class="btn sm">Compartilhar o jogo</button></claude-share></div>`;
 async function hostLobby(){
-  NET.role = "host"; NET.gid = "m"+Date.now().toString(36)+Math.random().toString(36).slice(2,5); NET.seats = []; NET.ring = []; NET.q = []; G = null; const o = {bots:1,level:S.level,cash:S.cash,limit:S.limit||30,speed:S.speed}; say({pid:PID,join:null}); flush(); let el; const seg = (k,l) => `<div class="seg">${l.map(([v,t]) => `<button data-s="${k}" data-v="${v}" aria-pressed="${String(o[k])===String(v)}">${t}</button>`).join("")}</div>`;
-  const seats = () => { const b = el.querySelector("#seats"), n = NET.seats.length+1; paint(b,seatRow(NET.me,0,"Você comanda a mesa")+NET.seats.map((s,i) => seatRow(s,i+1,"Pronto")).join("")+(n < 4 ? `<p class="desc">${o.bots?`Robôs completam ${4-n===1?"a vaga":`as ${4-n} vagas`}.`:"Esperando mais gente entrar…"}</p>` : "")); el.querySelector("#go").disabled = n < 2 && !o.bots; };
-  const v = await modal({title:"Sua mesa está aberta",sub:IN_CLAUDE?"Ela aparece para quem abrir o jogo e tocar em Jogar online.":"Mande o link ou passe o código. Mantenha o jogo aberto na tela.",cls:"wide",buttons:[{label:"Fechar mesa",value:0},{label:"Começar",value:"go",cls:"main",id:"go"}],body:`${IN_CLAUDE?"":codeBox()}<div id="seats"></div>${IN_CLAUDE?inviteHTML:""}<div class="opts" id="opts"></div>`,onMount:d => { el = d; if(!IN_CLAUDE) bindCode(d); const op = () => { d.querySelector("#opts").innerHTML = `<div><h4>Vagas livres</h4>${seg("bots",[[1,"Robôs"],[0,"Vazias"]])}</div><div><h4>Robôs</h4>${seg("level",Object.entries(LEVELS).map(([k,x]) => [k,x.label]))}</div><div><h4>Dinheiro inicial</h4>${seg("cash",[[1000,"1.000"],[1500,"1.500"],[2500,"2.500"]])}</div><div><h4>Duração</h4>${seg("limit",[[15,"15 rodadas"],[30,"30 rodadas"],[0,"Até falir"]])}</div>`; d.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const k = b.dataset.s; o[k] = k==="level" ? b.dataset.v : +b.dataset.v; op(); seats(); }); }; op(); NET.watch = seats; seats(); }}); NET.watch = null;
+  NET.role = "host"; NET.gid = "m"+Date.now().toString(36)+Math.random().toString(36).slice(2,5); NET.seats = []; NET.ring = []; NET.q = []; G = null; const o = {bots:4,level:S.level,cash:S.cash,limit:S.limit||30,speed:S.speed}; say({pid:PID,join:null}); flush(); let el; const seg = (k,l) => `<div class="seg">${l.map(([v,t]) => `<button data-s="${k}" data-v="${v}" aria-pressed="${String(o[k])===String(v)}">${t}</button>`).join("")}</div>`;
+  const seats = () => { const b = el.querySelector("#seats"), n = NET.seats.length+1; paint(b,seatRow(NET.me,0,"Você comanda a mesa")+NET.seats.map((s,i) => seatRow(s,i+1,"Pronto")).join("")+(n < MAXP ? `<p class="desc">${o.bots > n?`${o.bots-n===1?"Um robô completa":o.bots-n+" robôs completam"} a mesa.`:"Ainda cabe mais gente, até 6 pessoas."}</p>` : "")); el.querySelector("#go").disabled = Math.max(n,o.bots) < 2; };
+  const v = await modal({title:"Sua mesa está aberta",sub:IN_CLAUDE?"Ela aparece para quem abrir o jogo e tocar em Jogar online.":"Mande o link ou passe o código. Mantenha o jogo aberto na tela.",cls:"wide",buttons:[{label:"Fechar mesa",value:0},{label:"Começar",value:"go",cls:"main",id:"go"}],body:`${IN_CLAUDE?"":codeBox()}<div id="seats"></div>${IN_CLAUDE?inviteHTML:""}<div class="opts" id="opts"></div>`,onMount:d => { el = d; if(!IN_CLAUDE) bindCode(d); const op = () => { d.querySelector("#opts").innerHTML = `<div><h4>Robôs completam a mesa</h4>${seg("bots",[[0,"Sem robôs"],[4,"Até 4"],[6,"Até 6"]])}</div><div><h4>Nível dos robôs</h4>${seg("level",Object.entries(LEVELS).map(([k,x]) => [k,x.label]))}</div><div><h4>Dinheiro inicial</h4>${seg("cash",[[1000,"1.000"],[1500,"1.500"],[2500,"2.500"]])}</div><div><h4>Duração</h4>${seg("limit",[[15,"15 rodadas"],[30,"30 rodadas"],[0,"Até falir"]])}</div>`; d.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const k = b.dataset.s; o[k] = k==="level" ? b.dataset.v : +b.dataset.v; op(); seats(); }); }; op(); NET.watch = seats; seats(); }}); NET.watch = null;
   if(v!=="go"){ leaveOnline(); return openOnline(); }
-  const list = [{type:"human",...NET.me},...NET.seats.map(s => ({type:"human",name:s.name,piece:s.piece,remote:s.pid}))]; if(o.bots) for(let i=0;list.length<4;i++) list.push({type:"bot",name:BOT_NAMES[i],piece:PIECES.find(x => !list.some(y => y.piece===x))}); S.level = o.level; S.cash = o.cash; S.limit = o.limit; newGame(list,NET.gid);
+  const list = [{type:"human",...NET.me},...NET.seats.map(s => ({type:"human",name:s.name,piece:s.piece,remote:s.pid}))]; for(let i=0;list.length<o.bots;i++) list.push({type:"bot",name:BOT_NAMES[i],piece:PIECES.find(x => !list.some(y => y.piece===x))}); S.level = o.level; S.cash = o.cash; S.limit = o.limit; newGame(list,NET.gid);
 }
 async function joinLobby(gid){
   NET.role = "guest"; NET.gid = gid; NET.on = false; NET.done = new Set(); NET.last = 0; G = null; say({pid:PID,name:NET.me.name,piece:NET.me.piece,join:gid,h:null,s:null,e:null,q:null,r:null,c:null}); let el, close; const draw = () => { const p = others().find(x => x.presence.h && x.presence.h.g===gid); if(G) return; if(!p){ return; } const h = p.presence.h; paint(el.querySelector("#seats"),seatRow({piece:h.hp,name:clip(h.name,12)},0,"Comanda a mesa")+(h.seats||[]).map((s,i) => seatRow({name:clip(s[1],12),piece:s[2]},i+1,s[0]===PID?"Você":"Pronto")).join("")); };
@@ -801,7 +862,7 @@ const again = () => { if(!NET.role) return G && G.duel ? openDuel() : openSetup(
 function openSetup(){
   const D = JSON.parse(JSON.stringify(S)); let el; const seg = (k,o) => `<div class="seg" role="group">${o.map(([v,l]) => `<button data-s="${k}" data-v="${v}" aria-pressed="${String(D[k])===String(v)}">${l}</button>`).join("")}</div>`;
   const draw = () => { const box = el.querySelector(".mbody"); box.innerHTML = `<div class="slots">${D.slots.map((s,i) => `<div class="slot ${s.type==="off"?"off":""}" style="--c:${PCOLORS[i]}"><button class="av" data-p="${i}" aria-label="Trocar peão de ${esc(s.name)}"><img src="${World.thumb.piece[s.piece]}" alt="${PIECE_NAME[s.piece]}"></button><input id="nm${i}" maxlength="12" value="${esc(s.name)}" aria-label="Nome do jogador ${i+1}" ${s.type==="off"?"disabled":""} autocomplete="off"><div class="seg sm">${[["human","Pessoa"],["bot","Robô"],["off","Vazio"]].map(([v,l]) => `<button data-t="${i}" data-v="${v}" aria-pressed="${s.type===v}">${l}</button>`).join("")}</div></div>`).join("")}</div>
-      <p class="tip">Toque no peão para trocar. Com mais de uma pessoa, joguem passando o aparelho.</p><div class="opts"><div><h4>Dificuldade</h4>${seg("level",Object.entries(LEVELS).map(([k,v]) => [k,v.label]))}</div><div><h4>Dinheiro inicial</h4>${seg("cash",[[1000,"1.000"],[1500,"1.500"],[2500,"2.500"]])}</div><div><h4>Duração</h4>${seg("limit",[[15,"15 rodadas"],[30,"30 rodadas"],[0,"Até falir"]])}</div><div><h4>Ritmo</h4>${seg("speed",[["normal","Normal"],["fast","Rápido"]])}</div></div>`;
+      <p class="tip">Toque no peão para trocar. Com mais de uma pessoa, joguem passando o aparelho.</p><div class="opts"><div><h4>Dificuldade</h4>${seg("level",Object.entries(LEVELS).map(([k,v]) => [k,v.label]))}</div><div><h4>Dinheiro inicial</h4>${seg("cash",[[1000,"1.000"],[1500,"1.500"],[2500,"2.500"]])}</div><div><h4>Duração</h4>${seg("limit",[[15,"15 rodadas"],[30,"30 rodadas"],[0,"Até falir"]])}</div><div><h4>Ritmo</h4>${seg("speed",[["normal","Normal"],["fast","Rápido"],["turbo","Turbo"]])}</div></div>`;
     box.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { const s = D.slots[+b.dataset.p], u = D.slots.filter(x => x!==s).map(x => x.piece); let k = PIECES.indexOf(s.piece); do k = (k+1)%PIECES.length; while(u.includes(PIECES[k])); s.piece = PIECES[k]; draw(); }); box.querySelectorAll("input").forEach((x,i) => x.oninput = () => { D.slots[i].name = x.value; });
     box.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { D.slots[+b.dataset.t].type = b.dataset.v; draw(); }); box.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const k = b.dataset.s; D[k] = ["cash","limit"].includes(k) ? +b.dataset.v : b.dataset.v; draw(); });
     const on = D.slots.filter(s => s.type!=="off"); el.querySelector("#go").disabled = on.length < 2 || !on.some(s => s.type==="human"); };
@@ -809,12 +870,15 @@ function openSetup(){
 }
 const openRules = () => modal({title:"Como jogar", dismiss:true, cls:"wide rules", buttons:[{label:"Entendi", value:true, cls:"main"}], body:`
   <h4>Objetivo</h4><p>Leve os rivais à falência ou termine com o maior patrimônio, se a partida tiver limite de rodadas.</p>
-  <h4>Seu turno</h4><p>Role os dados e ande. Dupla joga de novo; três duplas seguidas levam à delegacia. Ao passar pela Partida você recebe R$ 200.</p>
+  <h4>Seu turno</h4><p>Role os dados e ande. Dupla joga de novo; três duplas seguidas levam à delegacia. Ao passar pela Partida você recebe R$ 300.</p>
   <h4>Comprar e leiloar</h4><p>Parou em um imóvel livre? Compre pelo preço ou mande a leilão, com lances de todos. O monumento ganha a bandeira do dono.</p>
+  <h4>Metrô e roleta</h4><p>No metrô, pague R$ 100 e desça em qualquer imóvel livre, ou siga de graça até a outra estação. Na roleta, gire e veja: dinheiro, obra grátis, habeas corpus, o pote ou a delegacia.</p>
+  <h4>Banco</h4><p>Pegue empréstimo de até 40% do valor dos seus imóveis, com teto de R$ 1.000 e juros de 10% a cada passagem pela Partida. Na bolsa, compre ações na baixa e venda na alta: os preços mudam a cada rodada. Dívida reduz e ações aumentam o seu patrimônio.</p>
+  <h4>Metas</h4><p>Cada partida sorteia três metas. O primeiro a cumprir cada uma ganha R$ 400.</p>
   <h4>Aluguel e obras</h4><p>O grupo de cor completo dobra o aluguel do terreno e libera obras até o nível 5, sempre por igual entre os imóveis. Sem o grupo, o limite é o nível 2.</p>
-  <h4>Duelo 1x1</h4><p>Partida rápida para dois. Vocês escolhem os primeiros imóveis, decidem se andam um dado, o outro ou a soma, e têm três golpes de uso único. Vence quem completar 3 grupos, falir o rival ou tiver mais patrimônio na rodada 12.</p>
+  <h4>Duelo 1x1</h4><p>Partida rápida para dois. Vocês escolhem os primeiros imóveis, decidem se andam um dado, o outro ou a soma, e têm três golpes de uso único. Vence quem completar 3 grupos, falir o rival ou tiver mais patrimônio na rodada 15.</p>
   <h4>Negociar</h4><p>Escolha o que quer e toque em Quanto você quer? para ouvir o preço, ou monte a sua oferta. Os robôs fazem contrapropostas, mas perdem a paciência se você insistir em oferta ruim.</p>
-  <h4>Jogar online</h4><p>Crie uma mesa e convide até 3 pessoas pelo link ou pelo código. Quem cria deve manter o jogo aberto na tela. Se alguém sair, um robô assume até a pessoa voltar.</p>
+  <h4>Jogar online</h4><p>Crie uma mesa e convide até 5 pessoas pelo link ou pelo código. Quem cria deve manter o jogo aberto na tela. Se alguém sair, um robô assume até a pessoa voltar.</p>
   <h4>Faltou dinheiro</h4><p>Venda obras, hipoteque por metade do preço ou negocie. Quitar a hipoteca custa 55% do preço. Sem bens suficientes, é falência.</p>
   <h4>Eventos e pote</h4><p>Cada rodada pode trazer Copa, Carnaval, greve ou crise. Impostos e multas vão para o pote, que fica com quem parar no Feriadão.</p>
   <h4>Câmera</h4><p>Arraste para girar, use dois dedos ou a roda do mouse para aproximar e toque em qualquer casa para ver a escritura.</p>`});
@@ -822,7 +886,7 @@ async function openMenu(){
   const live = G && !G.over, b = []; if(live) b.push({label:"Continuar", value:0, cls:"main"}); if(isGuest()) b.push({label:"Como jogar", value:"rules"},{label:"Sair da mesa", value:"title"}); else b.push({label:"Nova partida", value:"new"}, {label:"Como jogar", value:"rules"}); if(live && !isGuest()) b.push({label:"Encerrar por patrimônio", value:"end"}, {label:"Tela inicial", value:"title"});
   const v = await modal({title:"Pausa", sub:NET.role && NET.code ? `Código da mesa: <b>${NET.code}</b>` : "", dismiss:true, cls:"slim menu", buttons:b}); if(v==="new") openSetup(); else if(v==="rules"){ await openRules(); openMenu(); } else if(v==="end"){ if(G && !G.over) finish("limit"); } else if(v==="title"){ saveGame(); G = null; if(NET.role) leaveOnline(); titleScreen(); }
 }
-function titleScreen(){ closeAllModals(); App.awake(false); document.body.classList.add("title"); $("resume").hidden = !lsGet("magnata.save"); $("play").classList.toggle("main",$("resume").hidden); World.reset(); World.setPlayers(S.slots.map((s,i) => ({piece:s.piece,color:PCOLORS[i],pos:[39,24,5,12][i]}))); World.layout([39,24,5,12].map((pos,i) => ({pos,color:PCOLORS[i]})),-1,true); World.demo(PCOLORS); insets(); World.setMenu(true); }
+function titleScreen(){ closeAllModals(); App.awake(false); document.body.classList.add("title"); $("resume").hidden = !lsGet("magnata.save"); $("play").classList.toggle("main",$("resume").hidden); World.reset(); World.setPlayers(S.slots.map((s,i) => ({piece:s.piece,color:PCOLORS[i],pos:[55,32,7,16,20,46][i]}))); World.layout([55,32,7,16,20,46].map((pos,i) => ({pos,color:PCOLORS[i]})),-1,true); World.demo(PCOLORS); insets(); World.setMenu(true); }
 
 /* ============================ INÍCIO ============================ */
 document.addEventListener("keydown", e => { if(modalOpen() || (e.key!==" " && e.key!=="Enter") || /^(BUTTON|INPUT)$/.test(document.activeElement.tagName)) return; const b = document.querySelector("#actions .primary:not(:disabled)"); if(b){ e.preventDefault(); b.click(); } });
@@ -830,11 +894,11 @@ document.addEventListener("pointerdown", () => { try{ if(!muted) ctx(); }catch(e
 const syncSound = () => { $("soundBtn").innerHTML = ic(muted?"mute":"sound"); $("soundBtn").setAttribute("aria-label",muted?"Ligar som":"Desligar som"); };
 $("soundBtn").onclick = () => { muted = !muted; lsSet("magnata.mute",muted?"1":"0"); syncSound(); snd("coin"); }; syncSound(); $("menuBtn").innerHTML = ic("menu"); $("menuBtn").onclick = openMenu; $("camBtn").innerHTML = ic("cam");
 $("camBtn").onclick = () => { const o = ["cine","fixed","top"]; S.cam = o[(o.indexOf(S.cam)+1)%3]; lsSet("magnata.settings",JSON.stringify(S)); World.setMode(S.cam); toast({cine:"Câmera acompanha a jogada",fixed:"Câmera parada",top:"Visão de cima"}[S.cam],"#0b6477",1200); };
-$("tradeBtn").insertAdjacentHTML("afterbegin",ic("trade")); $("propBtn").insertAdjacentHTML("afterbegin",ic("home")); $("logBtn").insertAdjacentHTML("afterbegin",ic("log")); $("tradeBtn").onclick = openTrade; $("propBtn").onclick = () => portfolio(viewer); $("logBtn").onclick = () => modal({title:"Diário da partida", dismiss:true, cls:"wide", body:`<div class="log">${$("log").innerHTML}</div>`, buttons:[{label:"Fechar", value:1}]});
+$("tradeBtn").insertAdjacentHTML("afterbegin",ic("trade")); $("propBtn").insertAdjacentHTML("afterbegin",ic("home")); $("logBtn").insertAdjacentHTML("afterbegin",ic("log")); $("bankBtn").insertAdjacentHTML("afterbegin",ic("bank")); $("bankBtn").onclick = openBank; $("tradeBtn").onclick = openTrade; $("propBtn").onclick = () => portfolio(viewer); $("logBtn").onclick = () => modal({title:"Diário da partida", dismiss:true, cls:"wide", body:`<div class="log">${$("log").innerHTML}</div>`, buttons:[{label:"Fechar", value:1}]});
 $("play").onclick = openSetup; $("duel").onclick = openDuel; $("onl").onclick = openOnline; $("emoBtn").onclick = openEmotes; $("rulesBtn").onclick = openRules; $("resume").onclick = () => { if(!loadGame()) openSetup(); };
 addEventListener("resize",insets);
 /* ---------- aplicativo ---------- */
-App.onInstallable(() => { $("instalar").hidden = !App.canInstall(); });
+App.onInstallable(() => { $("instalar").hidden = IN_CLAUDE || !App.canInstall(); });
 $("instalar").onclick = async () => { if(await App.install()!=="ios") return; modal({title:"Instalar no iPhone",sub:"Abra esta página no Safari e siga os passos.",dismiss:true,body:'<ol class="passos"><li>Toque em <b>Compartilhar</b>, o quadrado com a seta para cima.</li><li>Escolha <b>Adicionar à Tela de Início</b>.</li><li>Toque em <b>Adicionar</b>. O Magnata vira um app, em tela cheia.</li></ol>',buttons:[{label:"Entendi",value:1,cls:"main"}]}); };
 if(!IN_CLAUDE) App.startWorker(() => { $("nova").hidden = false; }); $("nova").onclick = () => location.reload(); // a partida fica salva a cada turno
 function openLink(){ const q = new URLSearchParams(location.search), m = Link.cleanCode(q.get("mesa")), ir = q.get("ir"); if(!m && !ir) return; history.replaceState(null,"",location.pathname+location.hash); if(!IN_CLAUDE && Link.validCode(m)) openByCode(m); else if(ir==="nova") openSetup(); else if(ir==="duelo") openDuel(); else if(ir==="online") openOnline(); }
@@ -843,4 +907,4 @@ function openLink(){ const q = new URLSearchParams(location.search), m = Link.cl
   try{ await World.init($("world"),{board:BOARD, colors:COLORS, onTile:i => { if(G && !modalOpen()) showDeed(i); }, onFrame:trackFloats}); }catch(e){ console.error(e); $("boot").textContent = "Este aparelho não conseguiu abrir o 3D. Tente em outro navegador."; return; }
   f.then(() => World.redrawBoard()); titleScreen(); $("boot").remove(); openLink();
 })();
-if(location.hash==="#teste") window.MG = {get G(){ return G; }, set S(v){ S = v; }, get S(){ return S; }, newGame, openDuel, duelStart, World, NET, set quick(v){ QUICK = v; }, evalOffer, findTrade, counter, cashFor, posVal, openTrade, propose, finish, rollEvent, auction, buy, renderAll, buildHouse, drawCard, get floats(){ return floats; }};
+if(location.hash==="#teste") window.MG = {get G(){ return G; }, set S(v){ S = v; }, get S(){ return S; }, newGame, openBank, metroStop, roulette, loadGame, openDuel, duelStart, World, NET, set quick(v){ QUICK = v; }, evalOffer, findTrade, counter, cashFor, posVal, openTrade, propose, finish, rollEvent, auction, buy, renderAll, buildHouse, drawCard, get floats(){ return floats; }};
