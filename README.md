@@ -38,7 +38,7 @@ Não há etapa de build: são arquivos estáticos, servidos direto da raiz.
 Ao criar um arquivo novo no jogo, inclua-o na lista `FILES` de `sw.js`.
 
 **Online:** a partida roda no aparelho de quem criou a mesa, que precisa ficar com o jogo aberto. As mensagens passam cifradas
-por servidores MQTT públicos e gratuitos (EMQX, HiveMQ e Mosquitto), sem garantia de disponibilidade.
+por servidores MQTT públicos e gratuitos (EMQX, HiveMQ, Mosquitto e Eclipse), sem garantia de disponibilidade.
 Para usar um servidor próprio, troque os endereços em `SERVERS`, em `js/link.js`.
 
 ## Rodar no computador

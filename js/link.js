@@ -1,7 +1,7 @@
 /* Mesa online fora do Claude. Os aparelhos conversam por um servidor público de mensagens (MQTT sobre WebSocket),
    sem conta e sem servidor próprio. Tudo vai cifrado com uma chave tirada do código da mesa.
    A sala devolvida tem o mesmo formato da sala do Claude: presence, peers, onPeers, onConnection. */
-export const SERVERS = {A:"wss://broker.emqx.io:8084/mqtt", B:"wss://broker.hivemq.com:8884/mqtt", C:"wss://test.mosquitto.org:8081/mqtt"};
+export const SERVERS = {A:"wss://broker.emqx.io:8084/mqtt", B:"wss://broker.hivemq.com:8884/mqtt", C:"wss://test.mosquitto.org:8081/mqtt", D:"wss://mqtt.eclipseprojects.io:443/mqtt"};
 const ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", enc = new TextEncoder(), dec = new TextDecoder();
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(v => ABC[v%ABC.length]).join("");
 export const cleanCode = s => String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);
