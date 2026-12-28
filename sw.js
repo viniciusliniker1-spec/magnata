@@ -1,7 +1,7 @@
 /* O jogo inteiro fica guardado no aparelho: abre na hora e sem internet.
    A cada visita, compara os arquivos com os do site; se algo mudou, troca todos de uma vez e avisa a página.
    Não é preciso mudar número de versão ao publicar. Arquivo novo no jogo? Inclua em FILES. */
-const CACHE = "magnata-app-1";
+const CACHE = "magnata-app-2";
 const FILES = ["./", "style.css", "manifest.webmanifest", "js/game.js", "js/world.js", "js/models.js", "js/data.js", "js/link.js", "js/app.js", "lib/three.module.min.js", "fonts/figtree-latin-500-normal.woff2", "fonts/figtree-latin-700-normal.woff2", "fonts/figtree-latin-800-normal.woff2", "fonts/paytone-one-latin-400-normal.woff2", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 const url = f => new URL(f, self.registration.scope).href;
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(url(f), {cache: "reload"})))).then(() => self.skipWaiting())));

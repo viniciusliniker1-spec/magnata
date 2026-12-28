@@ -74,6 +74,7 @@ export const BUILD_NAMES = {
 };
 export const buildName = (i, n) => (BOARD[i].stadium ? BUILD_NAMES.stadium : BUILD_NAMES.city)[n];
 // Eventos que mudam as regras durante uma rodada
+const BEACH = new Set(["Boa Viagem (Recife)","Lençóis Maranhenses","Fernando de Noronha","Morro do Careca (Natal)","Pedra Furada (Jericoacoara)","Copacabana"]);
 export const EVENTS = [
   {id:"classico", title:"Dia de Clássico", text:"Estádios cobram aluguel em dobro nesta rodada.", mult:i => BOARD[i].stadium ? 2 : 1},
   {id:"copa", title:"Copa do Mundo", text:"Estádios cobram ×3 nesta rodada!", mult:i => BOARD[i].stadium ? 3 : 1},
@@ -87,7 +88,18 @@ export const EVENTS = [
   {id:"eco", title:"Turismo ecológico", text:"Lima e azul-escuro cobram em dobro nesta rodada.", mult:i => ["lima","azul-escuro"].includes(BOARD[i].group) ? 2 : 1},
   {id:"virada", title:"Virada Cultural", text:"Roxo, verde e grafite cobram ×1,5 nesta rodada.", mult:i => ["roxo","verde","grafite"].includes(BOARD[i].group) ? 1.5 : 1},
   {id:"mutirao", title:"Mutirão de obras", text:"Construir custa metade nesta rodada. Aproveite!", cost:.5},
-  {id:"cimento", title:"Alta do cimento", text:"Construir custa 50% mais nesta rodada.", cost:1.5}
+  {id:"cimento", title:"Alta do cimento", text:"Construir custa 50% mais nesta rodada.", cost:1.5},
+  {id:"feriadao", title:"Feriadão prolongado", text:"Todo mundo foi à praia: imóveis de praia cobram em dobro nesta rodada.", mult:i => BEACH.has(BOARD[i].name) ? 2 : 1},
+  {id:"friagem", title:"Frente fria", text:"Chove no litoral: imóveis de praia cobram metade nesta rodada.", mult:i => BEACH.has(BOARD[i].name) ? .5 : 1},
+  {id:"calorao", title:"Onda de calor", text:"Ar-condicionado no máximo: companhias cobram ×3 nesta rodada.", mult:i => BOARD[i].type === "util" ? 3 : 1},
+  {id:"embarque", title:"Aeroportos lotados", text:"Aeroportos cobram em dobro nesta rodada.", mult:i => BOARD[i].type === "rail" ? 2 : 1},
+  {id:"megashow", title:"Megashow na areia", text:"Copacabana e o grupo grafite cobram ×3 nesta rodada!", mult:i => BOARD[i].group === "grafite" ? 3 : 1},
+  {id:"inquilino", title:"Mês do inquilino", text:"Terrenos sem obra não cobram aluguel nesta rodada.", mult:(i, G) => BOARD[i].type === "prop" && !G.houses[i] ? 0 : 1},
+  {id:"luxo", title:"Selo de luxo", text:"Imóveis com obra de nível 3 ou mais cobram em dobro nesta rodada.", mult:(i, G) => G.houses[i] > 2 ? 2 : 1},
+  {id:"decimo", title:"Décimo terceiro", text:"Passar pela Partida rende +R$ 300 extra nesta rodada!", partida:300},
+  {id:"atraso", title:"Salário atrasado", text:"Passar pela Partida rende R$ 150 a menos nesta rodada.", partida:-150},
+  {id:"novela", title:"Cenário de novela", text:"Rosa, laranja e amarelo cobram ×1,5 nesta rodada.", mult:i => ["rosa","laranja","amarelo"].includes(BOARD[i].group) ? 1.5 : 1},
+  {id:"liquida", title:"Liquidação de material", text:"Construir custa 30% menos nesta rodada.", cost:.7}
 ];
 export const CHANCE = [
   {t:"Seu investimento rendeu. Receba R$ 150.", a:"money", v:150},

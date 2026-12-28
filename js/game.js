@@ -257,6 +257,7 @@ async function showSpec(me, q){
   const p = G.players[me];
   if(q.k==="ask"){ setMsg(clip(q.m,90)); return askHere(q.b.map(b => ({label:clip(b.label,40),value:b.value,cls:/^[a-z ]*$/.test(b.cls||"")?b.cls:"",d:b.d,disabled:b.disabled}))); }
   if(q.k==="info") return modal({cls:"sheet news",title:`<small>${esc(clip(q.tag,20))}</small>${esc(clip(q.title,60))}`,sub:esc(clip(q.sub,200))});
+  if(q.k==="dil") return modal({cls:"sheet news dil",title:`<small>${esc(clip(q.who,12))}, você decide</small>${esc(clip(q.title,60))}`,sub:esc(clip(q.sub,200)),buttons:[{label:esc(clip(q.a,40)),value:0},{label:esc(clip(q.b,40)),value:1,cls:"main"}]});
   if(q.k==="card") return modal({cls:"sheet bare",body:cardHTML(q.deck==="chest"?"chest":"chance",clip(q.t,160))});
   if(q.k==="bid") return renderAuc(q.next);
   if(q.k==="raise"){ while(p.money < q.need && !p.bankrupt){ const v = await portfolio(me,{need:q.need,why:clip(q.why,60)}); if(v==="trade" || v==="bank"){ if(!G.guest) viewer = me; await (v==="bank" ? openBank() : openTrade()); if(G.guest) await nextState(); } else return v; } return "pay"; }
@@ -344,6 +345,7 @@ async function moveAndLand(idx, n){ await moveSteps(idx,n); await landOn(idx); }
 async function playTurn(){
   const idx = G.turn, p = cur(); G.doubles = 0; setBanner(p, loc(p) && G.players.filter(loc).length===1 ? "Sua vez" : `Vez de ${p.name}`); World.release(); World.overview(); renderAll();
   if(p.human){ if(loc(p)){ viewer = idx; snd("turn"); buzz(40); } setActions([]); } else { setMsg("Pensando na jogada…"); setActions([]); await T(420); await botTradeStep(idx); if(G.over||p.bankrupt) return; }
+  await daily(idx); if(G.over||p.bankrupt) return;
   if(p.jail > 0){ const how = await jailChoice(idx); if(G.over||p.bankrupt) return;
     if(how==="roll"){ const r = await rollAnim(idx,false);
       if(r.doubles){ p.jail = 0; log(`${p.name} tirou dados iguais e saiu da delegacia.`,"g"); await moveAndLand(idx,r.sum); }
@@ -564,10 +566,20 @@ async function openTrade(pre){
 
 /* ---------- Eventos e reviravoltas ---------- */
 const evOf = () => EVENTS.find(e => G && G.event && e.id===G.event.id);
-const evMult = i => { const e = evOf(); return e && e.mult ? e.mult(i) : 1; };
+const evMult = i => { const e = evOf(); return e && e.mult ? e.mult(i,G) : 1; };
 const aliveIdx = () => G.players.map((p,i)=>i).filter(i => !G.players[i].bankrupt);
 const flashSq = i => World.beam(i,"#ff5a3c");
 const nm = idx => G.players[idx].name, byWorth = () => aliveIdx().sort((a,b) => netWorth(b)-netWorth(a));
+/* Peças comuns das reviravoltas */
+const pickSq = f => { const l = BOARD.map((x,i) => i).filter(f); return l.length ? pick(l) : null; };
+const toPot = (k, v) => { if(pay(k,v,-1)) G.pot = (G.pot||0)+v; };
+const freeSpot = k => { const l = owned(k).filter(i => BOARD[i].type==="prop" && !G.mortgaged[i] && (ownsGroup(k,BOARD[i].group) ? G.houses[i] < 5 && G.houses[i] <= Math.min(...groupHouses(BOARD[i].group)) : G.houses[i] < 2)).sort((a,b) => baseRent(b)-baseRent(a)); return l.length ? l[0] : null; };
+/* Dilema: opção segura (0) ou ousada (1). O robô decide pelo temperamento; quem está online recebe a pergunta no próprio aparelho */
+async function dilema(k, title, sub, safeT, boldT, odds, done, botBold){
+  const p = G.players[k]; snd("event"); log(`${title}: ${p.name} precisa decidir.`,"s"); let v;
+  if(p.human) v = await W2(dlg(k,{k:"dil",title,sub,a:safeT,b:boldT,who:p.name,fb:0})); else { toast(`${title}: ${p.name} está decidindo…`,p.color,1300); await T(1100); v = botBold!=null ? +botBold : p.money > 500 && Math.random() < .5 ? 1 : 0; }
+  const win = v===1 ? Math.random() < odds : null, text = done(win); return {title, text, who:[k], bad:win===false};
+}
 const TWISTS = [
   {run(){ const idx = pick(aliveIdx()), v = pick([300,500,800,1000]); gain(idx, v);
     return {title:"Loteria!", text:`${nm(idx)} acertou a quina e ganhou ${money(v)}!`, who:[idx]}; }},
@@ -593,18 +605,78 @@ const TWISTS = [
     return {title:"Herança de um tio distante", text:`${nm(idx)}, o mais apertado de caixa, recebeu ${money(600)}!`, who:[idx]}; }},
   {run(){ const w = aliveIdx().filter(i => !G.players[i].jail); if(w.length < 2) return null;
     const [a,b] = shuffle(w), A = G.players[a], B = G.players[b]; [A.pos, B.pos] = [B.pos, A.pos];
-    return {title:"Troca de lugares!", text:`${nm(a)} e ${nm(b)} trocaram de posição no tabuleiro.`, who:[a,b]}; }}
+    return {title:"Troca de lugares!", text:`${nm(a)} e ${nm(b)} trocaram de posição no tabuleiro.`, who:[a,b]}; }},
+  /* --- cidade e imóveis --- */
+  {run(){ const i = pickSq(j => G.owners[j] >= 0 && !G.mortgaged[j]); if(i==null) return null; const o = G.owners[i], v = 150+baseRent(i)*5; gain(o,v); flashSq(i); floatAt(i,"+"+money(v),"up");
+    return {title:"Viralizou!", text:`Um vídeo em ${BOARD[i].name} bateu 10 milhões de visualizações. ${nm(o)} ganhou ${money(v)}.`, who:[o]}; }},
+  {run(){ const i = pickSq(j => BOARD[j].group && G.owners[j] >= 0); if(i==null) return null; const o = G.owners[i]; gain(o,200); World.coins(i,16);
+    return {title:"Capivaras na piscina", text:`Uma família de capivaras se mudou para ${BOARD[i].name}. Os turistas adoraram e ${nm(o)} ganhou ${money(200)}.`, who:[o]}; }},
+  {run(){ const l = shuffle(aliveIdx()).sort((a,b) => netWorth(a)-netWorth(b)), idx = l.find(k => freeSpot(k)!=null); if(idx==null) return null; const i = freeSpot(idx); G.houses[i]++; World.beam(i,G.players[idx].color); floatAt(i,"Obra grátis","gold stamp");
+    return {title:"Mutirão dos vizinhos", text:`A vizinhança ajudou ${nm(idx)} e ergueu ${buildName(i,G.houses[i])} em ${BOARD[i].name}, de graça.`, who:[idx]}; }},
+  {run(){ const i = pickSq(j => G.houses[j] > 0 && canSell(G.owners[j],j)); if(i==null) return null; const o = G.owners[i]; G.houses[i]--; flashSq(i); floatAt(i,"Embargada","down");
+    return {title:"Fiscal na obra", text:`Faltava uma assinatura: ${BOARD[i].name}, de ${nm(o)}, perdeu um nível de construção.`, who:[o], bad:true}; }},
+  {run(){ const n = k => owned(k).reduce((t,j) => t+G.houses[j],0), idx = aliveIdx().sort((a,b) => n(b)-n(a))[0]; if(!n(idx)) return null; const v = Math.min(400,n(idx)*40); toPot(idx,v);
+    return {title:"Vazamento geral", text:`Canos estouraram nos prédios de ${nm(idx)}. O conserto custou ${money(v)}.`, who:[idx], bad:true}; }},
+  {run(){ const ok = j => BOARD[j].type==="prop" && G.owners[j] >= 0 && !G.houses[j] && !G.mortgaged[j] && !ownsGroup(G.owners[j],BOARD[j].group) && !groupHouses(BOARD[j].group).some(Boolean), a = pickSq(ok); if(a==null) return null; const b = pickSq(j => ok(j) && G.owners[j]!==G.owners[a] && Math.abs(BOARD[j].price-BOARD[a].price) <= 60); if(b==null) return null;
+    const A = G.owners[a], C = G.owners[b]; G.owners[a] = C; G.owners[b] = A; World.beam(a,G.players[C].color); World.beam(b,G.players[A].color);
+    return {title:"Confusão no cartório", text:`Trocaram as escrituras: ${sn(a)} agora é de ${nm(C)} e ${sn(b)} é de ${nm(A)}.`, who:[A,C], bad:true}; }},
+  {run(){ const l = BOARD.map((x,j) => j).filter(j => BOARD[j].type==="prop" && G.owners[j]===-1).sort((a,b) => BOARD[a].price-BOARD[b].price); if(!l.length || G.round < 4) return null; const idx = byWorth().pop(), i = l[0]; G.owners[i] = idx; World.beam(i,G.players[idx].color); floatAt(i,"Usucapião","gold stamp");
+    return {title:"Usucapião", text:`${nm(idx)} cuidou de ${BOARD[i].name} por anos e ganhou a escritura de graça.`, who:[idx]}; }},
+  {async run(){ const i = pickSq(j => BOARD[j].price && G.owners[j]===-1); if(i==null) return null; snd("gavel"); toast(`Leilão relâmpago: ${BOARD[i].name}!`,"#0b6477",2000); log(`Leilão relâmpago de ${BOARD[i].name}.`,"s"); World.focus(i,1,true); await T(900); await auction(i,pick(aliveIdx())); return {done:1}; }},
+  /* --- dinheiro --- */
+  {run(){ if(aliveIdx().length < 2) return null; const [a,b] = shuffle(aliveIdx()), v = Math.min(250,Math.floor(G.players[b].money/2/10)*10); if(v < 50) return null; gain(b,-v); gain(a,v); World.transfer(b,a,14);
+    return {title:"PIX errado", text:`${nm(b)} errou a chave e mandou ${money(v)} para ${nm(a)}. Sem estorno.`, who:[a,b], bad:true}; }},
+  {run(){ const l = byWorth(); if(l.length < 3) return null; const idx = l.pop(); let t = 0; l.forEach(k => { const v = Math.min(80,G.players[k].money); gain(k,-v); World.transfer(k,idx,6); t += v; }); if(!t) return null; gain(idx,t);
+    return {title:"Vaquinha online", text:`A mesa se comoveu e ${nm(idx)} recebeu ${money(t)} dos rivais.`, who:aliveIdx()}; }},
+  {run(){ const who = aliveIdx(); who.forEach(k => gain(k,200)); return {title:"Bolão da firma", text:`Todo mundo tinha cota: ${money(200)} para cada jogador.`, who}; }},
+  {run(){ G.pot = (G.pot||0)+400; return {title:"Pote acumulado", text:`Um doador anônimo colocou ${money(400)} no Pote do Feriadão. Agora são ${money(G.pot)}.`, who:[]}; }},
+  {run(){ const l = aliveIdx().filter(k => G.players[k].loan >= 100); if(!l.length) return null; l.forEach(k => { G.players[k].loan = Math.max(0,G.players[k].loan-300); });
+    return {title:"Feirão limpa nome", text:`O banco perdoou até ${money(300)} da dívida de ${l.map(nm).join(", ")}.`, who:l}; }},
+  {run(){ if(!G.stk) return null; const k = Math.floor(Math.random()*3), up = Math.random() < .6; G.stk[k] = Math.max(20,Math.min(400,Math.round(G.stk[k]*(up?1.6:.55)/5)*5));
+    return {title:up?"Ação disparou!":"Escândalo na bolsa", text:up?`A ${STOCKS[k].n} anunciou lucro recorde e a ação foi a ${money(G.stk[k])}.`:`O presidente da ${STOCKS[k].n} sumiu com o caixa. A ação caiu para ${money(G.stk[k])}.`, who:aliveIdx().filter(j => (G.players[j].sh||[])[k]), bad:!up}; }},
+  {run(){ const l = aliveIdx().filter(j => (G.players[j].sh||[]).some(Boolean)); if(!l.length) return null; l.forEach(j => gain(j,G.players[j].sh.reduce((a,b) => a+b,0)*20));
+    return {title:"Dia de dividendos", text:`Cada ação pagou ${money(20)}. Receberam: ${l.map(nm).join(", ")}.`, who:l}; }},
+  /* --- peões --- */
+  {run(){ const l = aliveIdx().filter(k => G.players[k].jail > 0); if(!l.length) return null; l.forEach(k => { G.players[k].jail = 0; }); return {title:"Indulto geral", text:`O juiz acordou de bom humor e soltou ${l.map(nm).join(", ")}.`, who:l}; }},
+  {run(){ const l = aliveIdx().filter(k => !G.players[k].jail); if(l.length < 2) return null; const d = pick([-4,-3,3,4,5]); l.forEach(k => { const p = G.players[k]; p.pos = (p.pos+d+N)%N; });
+    return {title:"Vendaval!", text:`O vento empurrou todos os peões soltos ${Math.abs(d)} casas para ${d > 0 ? "a frente" : "trás"}. Ninguém paga nem recebe por isso.`, who:l, bad:true}; }},
+  {run(){ const l = aliveIdx().filter(k => !G.players[k].jail); if(l.length < 2) return null; const k = pick(l), p = G.players[k]; if(p.jailFree > 0){ p.jailFree--; return {title:"Blitz na avenida", text:`Pararam ${nm(k)}, mas o habeas corpus resolveu.`, who:[k]}; } p.pos = JAIL; p.jail = 3; snd("jail");
+    return {title:"Blitz na avenida", text:`O documento de ${nm(k)} estava vencido. Direto para a delegacia.`, who:[k], bad:true}; }},
+  {run(){ const k = pick(aliveIdx()); G.players[k].jailFree++; return {title:"Advogado na família", text:`O primo de ${nm(k)} passou na OAB: um habeas corpus de presente.`, who:[k]}; }},
+  /* --- dilemas: alguém precisa decidir --- */
+  {run(){ const k = pick(aliveIdx()); return dilema(k,"Youtuber na porta",`Querem gravar um desafio no seu imóvel. Cachê fixo ou parte da bilheteria?`,`Cachê de ${money(200)}`,"Arriscar: +600 ou −100",.5,win => { if(win==null){ gain(k,200); return `${nm(k)} pegou o cachê de ${money(200)}.`; } if(win){ gain(k,600); return `O vídeo estourou e ${nm(k)} ganhou ${money(600)}!`; } toPot(k,100); return `O vídeo flopou e ${nm(k)} perdeu ${money(100)}.`; }); }},
+  {run(){ const k = pick(aliveIdx().filter(k => !G.players[k].jail)); if(k==null) return null; return dilema(k,"Denúncia anônima","Alguém falou demais. Dá para pagar o acordo ou encarar a investigação.",`Pagar ${money(200)}`,"Encarar: livre ou preso",.55,win => { if(win==null){ toPot(k,200); return `${nm(k)} pagou o acordo de ${money(200)}.`; } if(win) return `Nada foi provado. ${nm(k)} saiu sem pagar.`; const p = G.players[k]; p.pos = JAIL; p.jail = 3; snd("jail"); return `Acharam as planilhas. ${nm(k)} foi para a delegacia.`; }); }},
+  {run(){ const l = aliveIdx().filter(k => G.players[k].money >= 350); if(!l.length) return null; const k = pick(l); return dilema(k,"Sócio no quiosque",`Um amigo pede ${money(250)} para abrir um quiosque. Se der certo, volta em duas rodadas.`,"Não, obrigado",`Investir ${money(250)}`,1,win => { if(win==null) return `${nm(k)} preferiu guardar o dinheiro.`; gain(k,-250); (G.later = G.later||[]).push({r:G.round+2,k,v:Math.random() < .65 ? 600 : 0}); return `${nm(k)} virou sócio do quiosque. O resultado sai em duas rodadas.`; }); }},
+  {run(){ const i = pickSq(j => BOARD[j].type==="prop" && G.owners[j] >= 0 && !G.houses[j] && !G.mortgaged[j] && !groupHouses(BOARD[j].group).some(Boolean)); if(i==null) return null; const k = G.owners[i], v = BOARD[i].price*2; World.focus(i,1,true); return dilema(k,"Proposta do gringo",`Um investidor oferece ${money(v)} por ${BOARD[i].name}, o dobro do preço. O imóvel volta ao banco.`,"Não vender",`Vender por ${money(v)}`,1,win => { if(win==null) return `${nm(k)} não vendeu ${BOARD[i].name}.`; G.owners[i] = -1; gain(k,v); World.coins(i,24); return `${nm(k)} vendeu ${BOARD[i].name} por ${money(v)}.`; },valueIf(k,i) < v*.8); }},
+  {run(){ const k = pick(aliveIdx()); return dilema(k,"Mala no metrô","Você achou uma mala pesada e sem dono.","Entregar e ganhar 150","Abrir: +500 ou −200",.5,win => { if(win==null){ gain(k,150); return `${nm(k)} entregou a mala e recebeu ${money(150)} de recompensa.`; } if(win){ gain(k,500); return `Era dinheiro vivo! ${nm(k)} ficou com ${money(500)}.`; } toPot(k,200); return `Eram boletos. ${nm(k)} pagou ${money(200)}.`; }); }}
 ];
+/* Sorteia sem repetir: só volta a sair o que já saiu depois que metade da lista passou */
+function fresh(key, n){ const u = G[key] = (G[key]||[]).slice(-Math.floor(n/2)); return shuffle(Array.from({length:n},(_,i) => i).filter(i => !u.includes(i))); }
+async function news(r){
+  renderAll(); log(`${r.title}: ${r.text}`,r.bad?"b":"g"); snd(r.bad?"twistBad":"twistGood"); if(r.bad) World.shake(); const hs = G.over ? [] : r.who.filter(i => G.players[i].human); hs.filter(i => G.players[i].remote).forEach(i => dlg(i,{k:"info",tag:"Plantão",title:r.title,sub:r.text,fb:0}));
+  if(hs.some(i => !G.players[i].remote)) await showSpec(viewer,{k:"info",tag:"Plantão",title:r.title,sub:r.text}); else toast(r.text,r.bad?"#c0392b":"#1f9d57",2600);
+}
+async function twist(){ for(const i of fresh("twU",TWISTS.length)){ const r = await TWISTS[i].run(); if(!r) continue; G.twU.push(i); if(!r.done) await news(r); return i; } }
 async function rollEvent(){
-  const prev = G.event && G.event.id; G.event = Math.random() < .7 ? {id:pick(EVENTS.filter(e => e.id!==prev)).id} : null; const e = evOf(); moveStocks(); renderAll(); insets(); if(e){ snd("event"); toast(`${e.title}: ${e.text}`,"#0b6477",2400); log(`Evento: ${e.title}. ${e.text}`,"s"); }
-  if(G.round >= 2 && Math.random() < .4) for(const t of shuffle([...TWISTS])){ const r = t.run(); if(!r) continue; renderAll(); log(`${r.title}: ${r.text}`,r.bad?"b":"g"); snd(r.bad?"twistBad":"twistGood"); if(r.bad) World.shake(); const hs = G.over ? [] : r.who.filter(i => G.players[i].human); hs.filter(i => G.players[i].remote).forEach(i => dlg(i,{k:"info",tag:"Plantão",title:r.title,sub:r.text,fb:0})); if(hs.some(i => !G.players[i].remote)) await showSpec(viewer,{k:"info",tag:"Plantão",title:r.title,sub:r.text}); else toast(r.text,r.bad?"#c0392b":"#1f9d57",2600); break; }
+  G.event = Math.random() < .8 ? {id:EVENTS[fresh("evU",EVENTS.length)[0]].id} : null; const e = evOf(); if(e) G.evU.push(EVENTS.indexOf(e)); moveStocks(); renderAll(); insets(); if(e){ snd("event"); toast(`${e.title}: ${e.text}`,"#0b6477",2400); log(`Evento: ${e.title}. ${e.text}`,"s"); }
+  for(const x of (G.later||[]).filter(x => x.r <= G.round)){ G.later = G.later.filter(y => y!==x); if(G.players[x.k].bankrupt) continue; if(x.v) gain(x.k,x.v); await news({title:x.v?"O quiosque bombou!":"O quiosque fechou", text:x.v?`${nm(x.k)} recebeu ${money(x.v)} da sociedade.`:`${nm(x.k)} perdeu o investimento, mas ganhou uma camiseta.`, who:[x.k], bad:!x.v}); }
+  if(G.round >= 2 && Math.random() < .6) await twist();
   checkEnd();
+}
+/* Imprevistos do dia a dia: pequenos, rápidos, sem janela, no começo da vez */
+const DAILY = [
+  ["achou uma nota de cinquenta no casaco",50],["vendeu o sofá velho",90],["ganhou a rifa da igreja",120],["recebeu um cashback esquecido",60],["alugou a vaga da garagem",80],["ganhou o concurso de coxinha",130],["achou um comprador para a coleção de tampinhas",70],["recebeu uma restituição atrasada",110],
+  ["furou o pneu na marginal",-60],["esqueceu a torneira aberta",-50],["perdeu a comanda no bar",-80],["pagou a pizza da mesa inteira",-90],["levou o cachorro ao veterinário",-70],["derrubou o celular na privada",-120],["comprou curso de como ficar rico",-100],["pagou estacionamento de shopping",-40]
+];
+async function daily(idx){
+  if(G.round < 2 || Math.random() > .14) return; const k = fresh("dyU",DAILY.length)[0], [t,v] = DAILY[k], p = G.players[idx]; if(v < 0 && p.money < -v+60) return; G.dyU.push(k);
+  if(v > 0){ gain(idx,v); snd("coin"); } else { toPot(idx,-v); } floatAt(p.pos,(v > 0?"+":"−")+money(Math.abs(v)),v > 0?"up":"down"); log(`${p.name} ${t}: ${v > 0?"+":"−"}${money(Math.abs(v))}.`,v > 0?"g":"b"); toast(`${p.name} ${t}: ${v > 0?"+":"−"}${money(Math.abs(v))}`,p.color,1900); renderAll(); await T(700);
 }
 
 /* ============================ BANCO, BOLSA E METAS ============================ */
 const LOAN_MAX = 1000, GOAL_PAY = 400, SHARE_MAX = 20, METRO_FARE = 100;
 const STOCKS = [{n:"VoaBrasil",t:"Aviação",c:"#2f6fc2"},{n:"Obra Forte",t:"Construção",c:"#c9731a"},{n:"Praia e Cia",t:"Turismo",c:"#12a594"}];
-const STOCK_EV = {greve:[-25,0,-5],boom:[5,20,8],crise:[-20,-20,-20],mutirao:[0,18,0],cimento:[0,-18,0],turismo:[12,0,20],carnaval:[8,0,16],junina:[0,0,12],copa:[15,5,18],eco:[5,0,14],virada:[0,0,10],apagao:[0,-8,-4]};
+const STOCK_EV = {greve:[-25,0,-5],boom:[5,20,8],crise:[-20,-20,-20],mutirao:[0,18,0],cimento:[0,-18,0],turismo:[12,0,20],carnaval:[8,0,16],junina:[0,0,12],copa:[15,5,18],eco:[5,0,14],virada:[0,0,10],apagao:[0,-8,-4],feriadao:[14,0,22],friagem:[-6,0,-16],calorao:[0,-4,14],embarque:[20,0,6],megashow:[10,0,20],luxo:[0,14,4],decimo:[6,6,10],atraso:[-6,-6,-10],novela:[0,0,10],liquida:[0,12,0]};
 const owned = idx => BOARD.map((s,i) => i).filter(i => G.owners[i]===idx);
 /* O banco empresta até 40% do valor dos seus imóveis, com teto */
 const credit = idx => Math.max(0,Math.min(LOAN_MAX,Math.floor(owned(idx).reduce((t,i) => t+BOARD[i].price,0)*.4/100)*100)-(G.players[idx].loan||0));
@@ -880,7 +952,7 @@ const openRules = () => modal({title:"Como jogar", dismiss:true, cls:"wide rules
   <h4>Negociar</h4><p>Escolha o que quer e toque em Quanto você quer? para ouvir o preço, ou monte a sua oferta. Os robôs fazem contrapropostas, mas perdem a paciência se você insistir em oferta ruim.</p>
   <h4>Jogar online</h4><p>Crie uma mesa e convide até 5 pessoas pelo link ou pelo código. Quem cria deve manter o jogo aberto na tela. Se alguém sair, um robô assume até a pessoa voltar.</p>
   <h4>Faltou dinheiro</h4><p>Venda obras, hipoteque por metade do preço ou negocie. Quitar a hipoteca custa 55% do preço. Sem bens suficientes, é falência.</p>
-  <h4>Eventos e pote</h4><p>Cada rodada pode trazer Copa, Carnaval, greve ou crise. Impostos e multas vão para o pote, que fica com quem parar no Feriadão.</p>
+  <h4>Eventos e pote</h4><p>Cada rodada pode mudar as regras (Copa, frente fria, décimo terceiro) e trazer um plantão com reviravolta. Às vezes é você quem decide: garantir o certo ou arriscar. Imprevistos do dia a dia também mexem no caixa. Impostos e multas vão para o pote, que fica com quem parar no Feriadão.</p>
   <h4>Câmera</h4><p>Arraste para girar, use dois dedos ou a roda do mouse para aproximar e toque em qualquer casa para ver a escritura.</p>`});
 async function openMenu(){
   const live = G && !G.over, b = []; if(live) b.push({label:"Continuar", value:0, cls:"main"}); if(isGuest()) b.push({label:"Como jogar", value:"rules"},{label:"Sair da mesa", value:"title"}); else b.push({label:"Nova partida", value:"new"}, {label:"Como jogar", value:"rules"}); if(live && !isGuest()) b.push({label:"Encerrar por patrimônio", value:"end"}, {label:"Tela inicial", value:"title"});
@@ -907,4 +979,4 @@ function openLink(){ const q = new URLSearchParams(location.search), m = Link.cl
   try{ await World.init($("world"),{board:BOARD, colors:COLORS, onTile:i => { if(G && !modalOpen()) showDeed(i); }, onFrame:trackFloats}); }catch(e){ console.error(e); $("boot").textContent = "Este aparelho não conseguiu abrir o 3D. Tente em outro navegador."; return; }
   f.then(() => World.redrawBoard()); titleScreen(); $("boot").remove(); openLink();
 })();
-if(location.hash==="#teste") window.MG = {get G(){ return G; }, set S(v){ S = v; }, get S(){ return S; }, newGame, openBank, metroStop, roulette, loadGame, openDuel, duelStart, World, NET, set quick(v){ QUICK = v; }, evalOffer, findTrade, counter, cashFor, posVal, openTrade, propose, finish, rollEvent, auction, buy, renderAll, buildHouse, drawCard, get floats(){ return floats; }};
+if(location.hash==="#teste") window.MG = {get G(){ return G; }, set S(v){ S = v; }, get S(){ return S; }, newGame, openBank, metroStop, roulette, loadGame, openDuel, duelStart, World, NET, set quick(v){ QUICK = v; }, evalOffer, findTrade, counter, cashFor, posVal, openTrade, propose, finish, rollEvent, TWISTS, EVENTS, DAILY, news, auction, buy, renderAll, buildHouse, drawCard, get floats(){ return floats; }};
