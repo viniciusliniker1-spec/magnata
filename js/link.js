@@ -39,7 +39,7 @@ export async function openTable(code){
   const close = () => { if(closed) return; closed = true; clearInterval(beat); clearTimeout(retry); document.removeEventListener("visibilitychange",wake); removeEventListener("online",wake); if(link){ const l = link; l.send(will); setTimeout(() => l.close(),150); } };
   addEventListener("pagehide",() => { if(link) link.send(will); });
   if(!await first){ close(); return null; }
-  return {code, presence:async p => { const o = {...mine}; for(const k in p) if(p[k]===null) delete o[k]; else o[k] = p[k]; mine = o; tell(); soon(); }, peers:() => snap, onPeers:f => { hs.add(f); tell(); return () => hs.delete(f); }, onConnection:f => { cs.add(f); setTimeout(() => f(online)); return () => cs.delete(f); }, connected:() => online, close};
+  return {code, presence:async p => { const o = {...mine}; for(const k in p) if(p[k]===null) delete o[k]; else o[k] = p[k]; mine = o; tell(); soon(); }, peers:() => snap, onPeers:f => { hs.add(f); tell(); return () => hs.delete(f); }, onConnection:f => { cs.add(f); setTimeout(() => f(online)); return () => cs.delete(f); }, connected:() => online, now:() => { clearTimeout(tx); tx = 0; push(); }, close};
 }
 /* Cria a mesa no primeiro servidor que responder; a primeira letra do código diz qual foi */
 export async function newTable(){ for(const k of Object.keys(SERVERS)){ const r = await openTable(k+rnd(5)); if(r) return r; } return null; }

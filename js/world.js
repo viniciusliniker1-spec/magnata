@@ -213,8 +213,13 @@ export function roll(a, b, onBounce = ()=>{}){
 let bg = {}; let shown = [];
 export function sync(G){
   for(let i=0;i<N;i++){ const g = owners[i]; if(!g) continue; const o = G.owners[i]; g.visible = o>=0; if(o>=0) g.userData.mt.color.set(G.players[o].color); if(plinths[i]) plinths[i].material.color.set(o>=0?G.players[o].color:"#f2ead8"); morts[i].visible = !!G.mortgaged[i]; if(shown[i] !== G.houses[i]) setBuild(i, G.houses[i]); }
+  setBox(G.box);
 }
-export function reset(){ owners.forEach((g,i) => { if(g){ g.visible = false; morts[i].visible = false; plinths[i].material.color.set('#f2ead8'); } }); for(let i=0;i<N;i++) setBuild(i,0,true); shown = []; }
+/* Caixa surpresa que flutua sobre uma casa */
+let gift = null, giftAt = -1;
+function setBox(i){ if(!(i >= 0)) i = -1; if(i===giftAt) return; giftAt = i; if(!gift){ if(i < 0) return; gift = new T.Group(); const b = (w,h,d,c,y) => { const m = new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshStandardMaterial({color:c,roughness:.45})); m.position.y = y; m.castShadow = true; gift.add(m); }; b(.4,.32,.4,"#8b5cd6",0); b(.45,.1,.45,"#7440c9",.2); b(.1,.34,.42,"#ffc93c",.002); b(.42,.34,.1,"#ffc93c",.002); b(.1,.11,.47,"#ffd968",.2); b(.47,.11,.1,"#ffd968",.2); [-1,1].forEach(s => { const m = new T.Mesh(new T.TorusGeometry(.085,.032,8,16),new T.MeshStandardMaterial({color:"#ffc93c",roughness:.4})); m.position.set(s*.085,.32,0); m.rotation.z = s*.5; gift.add(m); }); S.add(gift); }
+  gift.visible = i >= 0; if(i < 0) return; const c = cell(i); gift.position.set(c.x,.5,c.z); anim(520,t => gift.scale.setScalar(Math.max(.01,back(t)))); }
+export function reset(){ owners.forEach((g,i) => { if(g){ g.visible = false; morts[i].visible = false; plinths[i].material.color.set('#f2ead8'); } }); for(let i=0;i<N;i++) setBuild(i,0,true); shown = []; setBox(-1); }
 function setBuild(i, n, quiet){
   const old = builds[i]||[], prev = shown[i]||0; shown[i] = n; const st = !!B[i].stadium, same = n<5 && prev<5; if(same && n>prev){ /* mantém as existentes */ } else { old.forEach(m => S.remove(m)); builds[i] = []; }
   if(!n) return; const [x,z] = bandPos(i), s = isSide(i), list = builds[i] = builds[i]||[]; const make = (lvl,k) => { const key = lvl+(st?"s":"c"); bg[key] = bg[key]||building(lvl,st); const m = new T.Mesh(bg[key],kitMat); m.castShadow = m.receiveShadow = true; const off = lvl===5?0:-.345+k*.23; m.position.set(x+(s?0:off),.045,z+(s?off:0)); if(lvl===5) m.scale.setScalar(1); S.add(m); list.push(m); return m; };
@@ -322,6 +327,7 @@ export function tick(){
   boats.forEach((m,i) => { m.position.y = -.64+Math.sin(now*1.200+i)*.035; m.rotation.z = Math.sin(now+i*2)*.05; }); if(wheel) wheel.rotation.z = now*.22; siren.intensity = Math.sin(now*7)>0?2.500*(.3+U.night.value):0; siren.color.set(Math.sin(now*3.500)>0?"#ff3b30":"#3b7bff");
   owners.forEach((g,i) => { if(g&&g.visible){ const p = g.userData.fl; p.rotation.y = Math.sin(now*2.500+i)*.22; } });
   const M = new T.Matrix4(), Q = new T.Quaternion(), E = new T.Euler(), P3 = new T.Vector3(), S3 = new T.Vector3(); let dirty = false; pd.forEach((p,i) => { if(p.l<=0) return; dirty = true; if(p.delay>0){ p.delay -= dt; return; } p.t = (p.t||0)+dt; p.vy -= p.g*dt; p.x += p.vx*dt; p.y += p.vy*dt; p.z += p.vz*dt; if(p.y<.04&&p.vy<0&&p.life-p.t>.12){ p.y = .04; p.vy *= -.35; p.vx *= .6; p.vz *= .6; } if(p.t>=p.life) p.l = 0; E.set(p.r+p.t*p.sp,p.r,p.t*p.sp*.7); Q.setFromEuler(E); const s = p.l<=0?0:p.s*Math.min(1,(p.life-p.t)*5); M.compose(P3.set(p.x,p.y,p.z),Q,S3.set(s,s,s)); parts.setMatrixAt(i,M); }); if(dirty) parts.instanceMatrix.needsUpdate = true;
+  if(gift && gift.visible){ gift.position.y = .5+Math.sin(now*2.6)*.09; gift.rotation.y = now*1.3; }
   R.render(S,cam); onFrame();
 }
 export const debug = {V, goal, get info(){ return R.info.render; }, get R(){ return R; }};

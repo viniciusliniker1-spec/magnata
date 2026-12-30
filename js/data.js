@@ -99,7 +99,14 @@ export const EVENTS = [
   {id:"decimo", title:"Décimo terceiro", text:"Passar pela Partida rende +R$ 300 extra nesta rodada!", partida:300},
   {id:"atraso", title:"Salário atrasado", text:"Passar pela Partida rende R$ 150 a menos nesta rodada.", partida:-150},
   {id:"novela", title:"Cenário de novela", text:"Rosa, laranja e amarelo cobram ×1,5 nesta rodada.", mult:i => ["rosa","laranja","amarelo"].includes(BOARD[i].group) ? 1.5 : 1},
-  {id:"liquida", title:"Liquidação de material", text:"Construir custa 30% menos nesta rodada.", cost:.7}
+  {id:"liquida", title:"Liquidação de material", text:"Construir custa 30% menos nesta rodada.", cost:.7},
+  {id:"feirao", title:"Feirão de imóveis", text:"Comprar do banco custa 25% menos nesta rodada.", buy:.75},
+  {id:"agio", title:"Imóveis em alta", text:"Comprar do banco custa 25% mais nesta rodada.", buy:1.25},
+  {id:"natal", title:"Natal antecipado", text:"A caixa surpresa paga em dobro nesta rodada.", box:2},
+  {id:"vazio", title:"Portões fechados", text:"Estádios cobram metade nesta rodada.", mult:i => BOARD[i].stadium ? .5 : 1},
+  {id:"mochilao", title:"Temporada de mochilão", text:"Terrenos sem obra cobram em dobro nesta rodada.", mult:(i, G) => BOARD[i].type === "prop" && !G.houses[i] ? 2 : 1},
+  {id:"servicos", title:"Tarifaço", text:"Aeroportos e companhias cobram em dobro nesta rodada.", mult:i => ["rail","util"].includes(BOARD[i].type) ? 2 : 1},
+  {id:"congelado", title:"Aluguéis congelados", text:"A mesa votou: ninguém paga aluguel nesta rodada.", mult:() => 0, only:"voto"}
 ];
 export const CHANCE = [
   {t:"Seu investimento rendeu. Receba R$ 150.", a:"money", v:150},

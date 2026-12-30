@@ -1,5 +1,5 @@
 /* Magnata Imobiliário: regras, turnos, adversários e interface. O 3D fica em world.js. */
-import {GROUPS, COLORS, LIGHT, BOARD, BUILD_NAMES, buildName, EVENTS, CHANCE, CHEST, N, JAIL, START_PAY, RAILS, UTILS, METROS, FROM40} from "./data.js";
+import {GROUPS, COLORS, LIGHT, BOARD, BUILD_NAMES, buildName, EVENTS, CHANCE, CHEST, N, SIDE, JAIL, START_PAY, RAILS, UTILS, METROS, FROM40} from "./data.js";
 import * as World0 from "./world.js";
 import {PIECES, PIECE_NAME} from "./models.js";
 import * as Link from "./link.js";
@@ -41,8 +41,8 @@ const World = {...World0, roll:(a,b,f) => { ev("r",a,b); return World0.roll(a,b,
 const loc = p => p.human && !p.remote; // pessoa neste aparelho
 let redraw = null;
 const PACE = {normal:1,fast:.5,turbo:.22};
-/* Espera que cancela se outra partida começou e pausa enquanto há janela aberta */
-async function T(ms){ const g = G; await sleep(ms*({fast:.4,turbo:.16}[S.speed]||1)); while(modalOpen() && G===g) await sleep(100); if(G!==g) throw CANCEL; }
+/* Espera que cancela se outra partida começou. Fora do online, pausa enquanto há janela aberta */
+async function T(ms){ const g = G; await sleep(ms*({fast:.4,turbo:.16}[(g&&g.sp)||S.speed]||1)); while(!NET.role && modalOpen() && G===g) await sleep(100); if(G!==g) throw CANCEL; }
 async function W(p){ const g = G; await p; if(G!==g) throw CANCEL; }
 
 /* ---------- Som (Web Audio, sem arquivos) ---------- */
@@ -130,8 +130,8 @@ function newGame(seats, gid, opt = {}){
   closeAllModals();
   const on = seats||S.slots.filter(s => s.type !== "off"), used = new Set();
   const players = on.map((s,i) => { let pc = s.piece; if(used.has(pc)) pc = PIECES.find(x => !used.has(x)); used.add(pc);
-    return {name:s.name.trim()||("Jogador "+(i+1)), color:PCOLORS[i], piece:pc, human:s.type==="human", remote:s.remote||"", away:false, money:opt.cash||S.cash, pos:0, jail:0, jailFree:0, bankrupt:false, delta:0, dt:0}; });
-  G = {gid:gid||"", code:gid&&NET.code||"", players, owners:new Array(N).fill(-1), houses:new Array(N).fill(0), mortgaged:new Array(N).fill(false), chanceDeck:shuffle([...CHANCE]), chestDeck:shuffle([...CHEST]),
+    return {name:s.name.trim()||("Jogador "+(i+1)), color:PCOLORS[i], piece:pc, human:s.type==="human", remote:s.remote||"", pid:s.remote||(gid && s.type==="human" ? PID : ""), away:false, money:opt.cash||S.cash, pos:0, jail:0, jailFree:0, bankrupt:false, delta:0, dt:0}; });
+  G = {gid:gid||"", code:gid&&NET.code||"", ep:1, ph:0, sp:S.speed, players, owners:new Array(N).fill(-1), houses:new Array(N).fill(0), mortgaged:new Array(N).fill(false), chanceDeck:shuffle([...CHANCE]), chestDeck:shuffle([...CHEST]),
     turn:0, round:1, doubles:0, lastRoll:0, over:false, level:opt.level||S.level, cash:opt.cash||S.cash, pot:0, event:null, limit:opt.limit||S.limit,  hist:[players.map(() => opt.cash||S.cash)], duel:!!opt.duel, pw:opt.duel?players.map(() => ({olho:1,tomada:1,escudo:1,used:0,on:0})):null};
   setupExtras(); startGame();
 }
@@ -141,12 +141,12 @@ function enterTable(){
   if(!g.guest) viewer = Math.max(0, g.players.findIndex(loc)); World.setMenu(false); World.setSpeed(PACE[g.sp||S.speed]||1); World.reset(); World.setPlayers(g.players); World.jumpTime((g.round-1)/3); renderAll(); insets(); World.setMode(S.cam);
 }
 function saveGame(){ if(G && !G.over && !G.guest) lsSet("magnata.save", JSON.stringify(G)); }
-function loadGame(){
-  try{ const s = JSON.parse(lsGet("magnata.save")); if(!s || !s.players || !s.owners) return false;
+function loadGame(host){
+  try{ const s = JSON.parse(lsGet("magnata.save")); if(!s || !s.players || !s.owners) return false; if(s.gid && s.players.some(p => p.remote) && !host){ resumeOnline(s); return true; }
     s.players.forEach((p,i) => { p.piece = OLD_PIECE[p.piece]||p.piece; p.color = PCOLORS[i]||p.color; p.delta = 0; }); s.hist = s.hist||[]; s.limit = s.limit||0; s.au = null; s.gid = s.gid||""; if(s.owners.length===40){ // partida salva no mapa antigo: cada casa vai para o lugar novo
       const mv = (a,z) => { const b = new Array(N).fill(z); a.forEach((v,i) => { if(BOARD[FROM40[i]].price) b[FROM40[i]] = v; }); return b; }; s.owners = mv(s.owners,-1); s.houses = mv(s.houses,0); s.mortgaged = mv(s.mortgaged,false); s.players.forEach(p => { p.pos = FROM40[p.pos]||0; }); s.chanceDeck = shuffle([...CHANCE]); s.chestDeck = shuffle([...CHEST]); s.nope = {}; }
     closeAllModals(); G = s; G.resumed = true; setupExtras();
-    if(s.gid && s.players.some(p => p.remote)){ NET.role = "host"; NET.gid = s.gid; NET.me = {name:s.players[0].name,piece:s.players[0].piece}; NET.seats = s.players.filter(p => p.remote).map(p => ({pid:p.remote,name:p.name,piece:p.piece})); NET.ring = []; NET.q = []; netOpen(s.code||"").then(x => { if(!x) toast("Sem conexão online: os robôs assumem","#c0392b",2600); else { say({pid:PID,join:null}); touch(); } }); }
+    if(s.gid && s.players.some(p => p.remote)){ const me = s.players.find(p => !p.remote && (p.pid===PID || p.human || p.away)); s.players.forEach(p => { p.pid = p.remote||(p===me ? PID : ""); }); if(me && me.away){ me.away = false; me.human = true; } NET.gid = s.gid; startHost((s.ep||1)+1,me); if(host==="solo") toast("Sem conexão online: os robôs assumem","#c0392b",2600); }
     startGame(); return true;
   }catch(e){ return false; }
 }
@@ -210,9 +210,9 @@ async function raise(idx, amount, why){ const p = G.players[idx]; if(!p.human ||
 function pay(idx, amount, creditor){
   const p = G.players[idx]; amount = Math.round(amount); if(amount <= 0) return true;
   cashUp(idx, amount);
-  if(p.money >= amount){ gain(idx, -amount); if(creditor >= 0){ gain(creditor, amount); World.transfer(idx, creditor, Math.min(24, 4+amount/40)); } snd(loc(p)?"rent":"coin"); if(!p.human && !p.away && creditor >= 0 && amount >= 250 && Math.random() < .5) bubble(idx,amount > p.money ? 3 : 1); if(loc(p) && amount >= 150){ World.shake(); buzz(80); } renderAll(); return true; }
+  if(p.money >= amount){ settled(idx); gain(idx, -amount); if(creditor >= 0){ gain(creditor, amount); World.transfer(idx, creditor, Math.min(24, 4+amount/40)); } snd(loc(p)?"rent":"coin"); if(!p.human && !p.away && creditor >= 0 && amount >= 250 && Math.random() < .5) bubble(idx,amount > p.money ? 3 : 1); if(loc(p) && amount >= 150){ World.shake(); buzz(80); } renderAll(); return true; }
   if(creditor >= 0) gain(creditor, p.money);
-  p.money = 0; p.loan = 0; p.sh = noShares(); p.bankrupt = true;
+  p.money = 0; p.loan = 0; p.sh = noShares(); p.cards = ""; p.bankrupt = true;
   BOARD.forEach((s,i) => { if(G.owners[i]!==idx) return; G.houses[i] = 0; if(creditor >= 0) G.owners[i] = creditor; else { G.owners[i] = -1; G.mortgaged[i] = false; } });
   if(creditor >= 0) G.players[creditor].jailFree += p.jailFree; p.jailFree = 0;
   log(`${p.name} faliu${creditor >= 0 ? " e entregou tudo para "+G.players[creditor].name : ""}.`, "b"); toast(`${p.name} faliu!`, p.color, 2600); snd("bankrupt"); World.shake(.4); floatAt(p.pos, "Faliu!", "down stamp"); renderAll(); checkEnd(); return false;
@@ -229,7 +229,7 @@ function renderPlayers(){ if(G.sim) return;
   G.players.forEach((p,idx) => {
     const d = document.createElement("button"), age = Date.now()-p.dt, live = p.delta && age < 1500; d.className = "pl"+(G.turn===idx&&!G.over?" on":"")+(p.bankrupt?" bk":""); d.style.setProperty("--c", p.color);
     d.innerHTML = `<span class="av">${face(p)}</span><span class="pi"><span class="pn">${esc(p.name)}${p.away?" (robô)":""}</span><b class="pm">${p.bankrupt?"Faliu":money(p.money)}</b><span class="rack">${RACK.map(r => `<i style="--g:${r.c}">${r.l.map(i => `<u class="${G.owners[i]===idx?(G.mortgaged[i]?"m":"y"):""}"></u>`).join("")}</i>`).join("")}</span></span>${p.jail?`<span class="bad">${ic("jail")}</span>`:p.jailFree?`<span class="bad ok">${ic("card")}</span>`:""}${live?`<b class="delta ${p.delta>0?"up":"down"}" style="animation-delay:-${age}ms">${p.delta>0?"+":"−"}${money(Math.abs(p.delta)).slice(3)}</b>`:""}${NET.bubbles[idx]&&Date.now()-NET.bubbles[idx].t<2600?`<b class="bub">${EMOTES[NET.bubbles[idx].k]}</b>`:""}`;
-    d.setAttribute("aria-label", `${p.name}, ${money(p.money)}`); d.onclick = () => portfolio(idx); box.appendChild(d);
+    d.setAttribute("aria-label", `${p.name}, ${money(p.money)}`); d.onclick = async () => { if(await portfolio(idx)==="trade" && G && !G.over) openTrade({to:idx}); }; box.appendChild(d);
   });
 }
 /* Quantos jogam antes de chegar a vez de idx */
@@ -238,7 +238,7 @@ function renderAll(){ if(G.sim) return;
   World.sync(G); World.layout(G.players, G.turn, G.over); renderPlayers(); const e = evOf();
   $("round").textContent = G.over ? "Fim de jogo" : `${G.duel?"Duelo · ":""}Rodada ${G.round}${G.limit ? " de "+G.limit : ""}${G.players.length > 2 && turnsTo(viewer) ? ` · você em ${turnsTo(viewer)}` : ""}`;
   $("ev").hidden = !e || G.over; if(e) $("ev").innerHTML = `<b>${e.title}</b> ${esc(e.text)}`;
-  $("pot").hidden = !(G.pot > 0) || G.over; $("pot").innerHTML = `Pote do Feriadão <b>${money(G.pot||0)}</b>`; $("tradeBtn").disabled = $("propBtn").disabled = $("bankBtn").disabled = G.over || G.players[viewer].bankrupt; ticker(); touch();
+  $("pot").hidden = !(G.pot > 0) || G.over; $("pot").innerHTML = `Pote do Feriadão <b>${money(G.pot||0)}</b>`; $("tradeBtn").disabled = $("propBtn").disabled = $("bankBtn").disabled = G.over || G.players[viewer].bankrupt; ticker(); touch(); if(isHost()){ if(redraw) redraw(); if(!G.over) backBtn(); }
 }
 function log(text, kind){ ev("l",text,kind||""); const d = document.createElement("div"); d.textContent = text; if(kind) d.className = kind; const l = $("log"); l.prepend(d); while(l.children.length > 160) l.lastChild.remove(); }
 const setMsg = t => { $("msg").textContent = t; touch(); };
@@ -250,22 +250,23 @@ function setActions(list){
 const label = b => (b.d ? ic("dice") : "")+esc(b.label);
 const askHere = buttons => new Promise(res => setActions(buttons.map(b => ({...b, label:label(b), fn:() => { setActions([]); res(b.value); }}))));
 /* Pergunta ao jogador da vez, neste aparelho ou no dele */
-function ask(idx, msg, buttons){ const p = G.players[idx]; if(!p.remote){ setMsg(msg); return askHere(buttons); } setMsg(`Esperando ${p.name}…`); return prompt(idx,{k:"ask",m:msg,b:buttons,fb:buttons[0].value},v => buttons.some(b => b.value===v && !b.disabled)); }
+function ask(idx, msg, buttons){ const p = G.players[idx]; if(!p.remote){ setMsg(msg); return hold(idx,() => askHere(buttons),buttons[0].value); } setMsg(`Esperando ${p.name}…`); return prompt(idx,{k:"ask",m:msg,b:buttons,fb:buttons[0].value},v => buttons.some(b => b.value===v && !b.disabled)); }
 /* Janelas de decisão descritas em dados, para abrirem iguais em qualquer aparelho */
-function dlg(idx, spec){ const p = G.players[idx]; if(!p.remote) return showSpec(idx,spec); if(!p.human) return Promise.resolve(spec.fb); if(spec.k!=="info") setMsg(`Esperando ${p.name}…`); return prompt(idx,spec,v => ["string","number"].includes(typeof v)); }
+function dlg(idx, spec){ const p = G.players[idx]; if(!p.remote) return p.human || !NET.role ? hold(idx,() => showSpec(idx,spec),spec.fb) : Promise.resolve(spec.fb); if(!p.human) return Promise.resolve(spec.fb); if(spec.k!=="info") setMsg(`Esperando ${p.name}…`); return prompt(idx,spec,v => ["string","number"].includes(typeof v)); }
 async function showSpec(me, q){
   const p = G.players[me];
   if(q.k==="ask"){ setMsg(clip(q.m,90)); return askHere(q.b.map(b => ({label:clip(b.label,40),value:b.value,cls:/^[a-z ]*$/.test(b.cls||"")?b.cls:"",d:b.d,disabled:b.disabled}))); }
-  if(q.k==="info") return modal({cls:"sheet news",title:`<small>${esc(clip(q.tag,20))}</small>${esc(clip(q.title,60))}`,sub:esc(clip(q.sub,200))});
-  if(q.k==="dil") return modal({cls:"sheet news dil",title:`<small>${esc(clip(q.who,12))}, você decide</small>${esc(clip(q.title,60))}`,sub:esc(clip(q.sub,200)),buttons:[{label:esc(clip(q.a,40)),value:0},{label:esc(clip(q.b,40)),value:1,cls:"main"}]});
+  if(q.k==="info") return modal({cls:"sheet news",title:`<small>${esc(clip(q.tag,20))}</small>${esc(clip(q.title,60))}`,sub:esc(clip(q.sub,200)),onMount:(d,c) => { if(NET.role) setTimeout(() => { if(d.isConnected) c(0); },8000); }});
+  if(q.k==="dil") return modal({cls:"sheet news dil",title:`<small>${q.vote?"Votação da mesa, ":""}${esc(clip(q.who,12))}${q.vote?"":", você decide"}</small>${esc(clip(q.title,60))}`,sub:esc(clip(q.sub,200)),buttons:[{label:esc(clip(q.a,40)),value:0},{label:esc(clip(q.b,40)),value:1,cls:"main"}]});
   if(q.k==="card") return modal({cls:"sheet bare",body:cardHTML(q.deck==="chest"?"chest":"chance",clip(q.t,160))});
   if(q.k==="bid") return renderAuc(q.next);
+  if(q.k==="pw") return pickPower(me);
   if(q.k==="raise"){ while(p.money < q.need && !p.bankrupt){ const v = await portfolio(me,{need:q.need,why:clip(q.why,60)}); if(v==="trade" || v==="bank"){ if(!G.guest) viewer = me; await (v==="bank" ? openBank("bolsa") : openTrade()); if(G.guest) await nextState(); } else return v; } return "pay"; }
   if(q.k==="offer"){ const f = G.players[q.from]; snd("event"); const v = await modal({title:`${esc(f.name)} quer negociar`,sub:G.players.filter(loc).length > 1 && !G.guest ? `Proposta para ${esc(p.name)}` : "",body:twoCols("Você recebe",q.give,"Você entrega",q.get)+(q.warn?`<p class="tip">Atenção: isso fecha o grupo ${esc(clip(q.warn,14))} de ${esc(f.name)}.</p>`:"")+(q.mine?`<p class="tip good">E fecha o seu grupo ${esc(clip(q.mine,14))}.</p>`:""),buttons:[{label:"Recusar",value:0},{label:"Contrapropor",value:2},{label:"Aceitar",value:1,cls:"main",disabled:!tradeValid(q.from,me,q.give,q.get)}]}); if(v===2){ if(!G.guest) viewer = me; const go = openTrade({to:q.from,give:q.get,get:q.give}); if(!G.guest) await go; return 0; } return v; }
   if(q.k==="metro"){ const l = metroOpts(me), here = p.pos, other = METROS.find(i => i!==here), mine = i => BOARD[i].group ? groupSquares(BOARD[i].group).filter(j => G.owners[j]===me).length : BOARD[i].type==="rail" ? RAILS.filter(j => G.owners[j]===me).length : 0; l.sort((a,b) => (p.money >= BOARD[b].price+METRO_FARE)-(p.money >= BOARD[a].price+METRO_FARE)||mine(b)-mine(a)||BOARD[b].price-BOARD[a].price);
     const v = await modal({title:`Metrô ${esc(BOARD[here].s||"")}`,sub:l.length?`Pague ${money(METRO_FARE)} e desça em qualquer imóvel livre, já podendo comprar.`:"Não há destino pago disponível agora.",cls:"wide",body:`<div class="minis">${l.map(i => mini(i,mine(i)?`<em>Você tem ${mine(i)} ${BOARD[i].type==="rail"?(mine(i)===1?"aeroporto":"aeroportos"):"da cor"}</em>`:"")).join("")}</div>`,buttons:[{label:"Ficar aqui",value:-1},{label:`Ir ao Metrô ${esc(BOARD[other].s)}, grátis`,value:other}],onMount:(d,c) => d.querySelectorAll(".mini").forEach(b => b.onclick = () => c(+b.dataset.i))}); return typeof v==="number" ? v : -1; }
-  if(q.k==="buy"){ const i = q.i, sq = BOARD[i], gs = sq.group ? groupSquares(sq.group) : [], n = gs.filter(j => G.owners[j]===me).length, riv = gs.length && aliveIdx().find(j => j!==me && gs.filter(k => G.owners[k]===j).length===gs.length-1); const tip = gs.length && n===gs.length-1 ? "Fecha o seu grupo de cor!" : riv!=null && riv!==false && riv >= 0 ? `Se não comprar, ${G.players[riv].name} pode fechar o grupo.` : n ? "Você já tem outro imóvel deste grupo." : ""; World.focus(i,1,true);
-    while(true){ const v = await modal({cls:"sheet",body:deedHTML(i,true)+(tip?`<p class="tip">${esc(tip)}</p>`:""),buttons:[{label:"Leiloar",value:"auction"},{label:"Levantar dinheiro",value:"manage"},{label:`Comprar por ${money(sq.price)}`,value:"buy",cls:"main",disabled:p.money < sq.price}]}); if(v!=="manage") return v; if(!G.guest) viewer = me; await portfolio(me); } }
+  if(q.k==="buy"){ const i = q.i, sq = BOARD[i], gs = sq.group ? groupSquares(sq.group) : [], n = gs.filter(j => G.owners[j]===me).length, riv = gs.length && aliveIdx().find(j => j!==me && gs.filter(k => G.owners[k]===j).length===gs.length-1); const tip = gs.length && n===gs.length-1 ? "Fecha o seu grupo de cor!" : riv!=null && riv!==false && riv >= 0 ? `Se não comprar, ${G.players[riv].name} pode fechar o grupo.` : n ? "Você já tem outro imóvel deste grupo." : p.cards.includes("c") ? "Seu Cupom corta o preço pela metade." : ""; World.focus(i,1,true);
+    while(true){ const v = await modal({cls:"sheet",body:deedHTML(i,true)+(tip?`<p class="tip">${esc(tip)}</p>`:""),buttons:[{label:"Leiloar",value:"auction"},{label:"Levantar dinheiro",value:"manage"},{label:`Comprar por ${money(priceFor(me,i))}`,value:"buy",cls:"main",disabled:p.money < priceFor(me,i)}]}); if(v!=="manage") return v; if(!G.guest) viewer = me; await portfolio(me); } }
   if(q.k==="build"){ const i = q.i, sq = BOARD[i]; while(G.houses[i] < 5 && G.owners[i]===me){ const n = G.houses[i], can = canBuild(me,i), full = ownsGroup(me,sq.group), why = can ? (full ? "" : "Sem o grupo completo, dá para construir até o nível 2.") : G.mortgaged[i] ? "O imóvel está hipotecado." : p.money < buildCost(i) ? "Falta dinheiro em caixa." : !full ? "Complete o grupo para passar do nível 2." : "Construa antes nos outros imóveis do grupo.";
       const v = await modal({cls:"sheet",body:deedHTML(i,true)+(why?`<p class="tip">${why}</p>`:""),buttons:[{label:"Seguir",value:0},{label:`Construir ${buildName(i,n+1)} por ${money(buildCost(i))}`,value:1,cls:"main",disabled:!can}]}); if(!v) return 0; act("build",me,i); if(G.guest) await nextState(); else await T(700); } return 0; }
 }
@@ -292,14 +293,16 @@ function deedHTML(i, compact){
   const img = World.thumb.land[i];
   return `<div class="deed${compact?" cp":""}" style="--g:${color};--f:${fg}">${img?`<div class="pic"><img src="${img}" alt="Miniatura de ${esc(sq.name)}"></div>`:""}<div class="dh"><small>${label}</small><b>${esc(sq.name)}</b></div><div class="db">${body}${sq.price?`<div class="own">${o?`<span class="av" style="--c:${o.color}">${face(o)}</span> ${esc(o.name)}${G.mortgaged[i]?" (hipotecada)":""}`:"À venda no banco"}</div>`:""}</div></div>`;
 }
-const showDeed = i => modal({body:deedHTML(i), dismiss:true, cls:"slim", buttons:[{label:"Fechar", value:true}]});
+/* Da escritura já dá para propor: pedir o imóvel do rival ou oferecer o seu */
+async function showDeed(i){ const o = G ? G.owners[i] : -1, me = viewer, on = G && !G.over && o >= 0 && G.players[me] && !G.players[me].bankrupt && aliveIdx().length > 1; const v = await modal({body:deedHTML(i), dismiss:true, cls:"slim", buttons:[{label:"Fechar", value:true},...(on ? [{label:o===me?"Oferecer":"Fazer proposta",value:"trade",cls:"main"}] : [])]});
+  if(v==="trade" && G && G.owners[i]===o && viewer===me){ const x = {...emptySide(),props:[i]}, to = o===me ? aliveIdx().find(j => j!==me) : o; openTrade(o===me ? {to,give:x} : {to,get:x}); } }
 
 /* ---------- Imóveis ---------- */
 function portfolio(idx, debt){
   const p = G.players[idx], edit = (G.guest ? idx===viewer : loc(p)) && !G.over && !p.bankrupt && (debt || idx===viewer), hopeless = debt && liquid(idx) < debt.need;
-  const subT = () => debt ? `${esc(debt.why)}: <b>${money(debt.need)}</b>. Você tem ${money(p.money)}${p.money < debt.need ? ` e faltam <b class="neg">${money(debt.need-p.money)}</b>` : ". Já dá para pagar"}.` : `${money(p.money)} em caixa e patrimônio de ${money(netWorth(idx))}`;
+  const subT = () => debt ? `${esc(debt.why)}: <b>${money(debt.need)}</b>. Você tem ${money(p.money)}${p.money < debt.need ? ` e faltam <b class="neg">${money(debt.need-p.money)}</b>` : ". Já dá para pagar"}.` : `${money(p.money)} em caixa e patrimônio de ${money(netWorth(idx))}${p.cards ? `<br>${p.cards.length===1?"1 carta":p.cards.length+" cartas"} na manga${idx===viewer ? ": "+[...p.cards].map(c => POWER[c].n).join(", ") : ""}` : ""}`;
   return modal({title:debt ? (hopeless ? "Não há como pagar" : "Levante dinheiro") : edit ? "Seus imóveis" : `Imóveis de ${esc(p.name)}`, sub:"&nbsp;", dismiss:!debt, cls:"wide",
-    buttons:debt ? [{label:"Negociar", value:"trade"}, {label:"Banco", value:"bank"}, {label:hopeless?"Declarar falência":"Vender por mim", value:"auto", cls:hopeless?"main":""}, {label:"Pagar", value:"pay", cls:"main", id:"payNow", disabled:true}] : [{label:"Fechar", value:true}],
+    buttons:debt ? [{label:"Negociar", value:"trade"}, {label:"Banco", value:"bank"}, {label:hopeless?"Declarar falência":"Vender por mim", value:"auto", cls:hopeless?"main":""}, {label:"Pagar", value:"pay", cls:"main", id:"payNow", disabled:true}] : [{label:"Fechar", value:true},...(idx!==viewer && !G.over && !p.bankrupt && !G.players[viewer].bankrupt ? [{label:"Negociar",value:"trade",cls:"main"}] : [])],
     onMount:dlg => { const box = dlg.querySelector(".mbody"); if(hopeless) dlg.querySelector("#payNow").remove();
       const draw = () => { dlg.querySelector(".sub").innerHTML = subT(); if(debt && !hopeless) dlg.querySelector("#payNow").disabled = p.money < debt.need;
         const mine = BOARD.map((s,i)=>i).filter(i => G.owners[i]===idx); box.innerHTML = mine.length ? '<div class="plist"></div>' : '<p class="desc">Nenhum imóvel ainda. Compre os que ficarem livres ou negocie com os rivais.</p>'; const list = box.firstChild;
@@ -322,36 +325,41 @@ async function runGame(g){
     while(G===g && !g.over){
       if(!g.players[g.turn].bankrupt){ saveGame(); await safe(playTurn); }
       if(G!==g || g.over) break; let wrapped = false;
-      do{ g.turn = (g.turn+1)%g.players.length; if(g.turn===0){ g.round++; wrapped = true; } }while(g.players[g.turn].bankrupt);
+      do{ g.turn = (g.turn+1)%g.players.length; if(g.turn===0){ g.round++; wrapped = true; } }while(g.players[g.turn].bankrupt); g.ph = 0; g.db = false;
       if(wrapped){ g.hist.push(g.players.map((p,i) => p.bankrupt?0:netWorth(i))); if(g.limit && g.round > g.limit){ g.round = g.limit; finish("limit"); break; } World.setTime((g.round-1)/3); await safe(rollEvent); }
     }
   }catch(e){ if(e!==CANCEL) console.error(e); }
 }
 async function rollAnim(idx, prompt = true){
-  const p = G.players[idx]; if(G.duel && prompt && !G.doubles) await duelPower(idx); else if(p.human && prompt) await W(ask(idx,G.doubles ? "Dupla! Você joga de novo." : "Role os dados.",[{label:"Rolar dados",d:1,value:1,cls:"main big primary"}]));
+  const p = G.players[idx]; if(G.duel && prompt && !G.doubles) await duelPower(idx); else if(prompt){ let done = false, st = 0; if(!p.human){ const c = p.cards && !G.doubles ? botPower(idx) : ""; if(c) st = await usePower(idx,c); }
+    else while(true){ const n = done || !p.cards ? 0 : [...p.cards].filter(c => usable(idx,c)).length, v = await W2(ask(idx,G.doubles ? "Dupla! Você joga de novo." : "Role os dados.",[{label:"Rolar dados",d:1,value:1,cls:"main big primary"},...(n ? [{label:`Cartas (${n})`,value:3,cls:"big"}] : [])])); if(v!==3) break; const c = await W2(dlg(idx,{k:"pw",fb:""})); if(!c) continue; done = true; st = await usePower(idx,c); if(st || G.over) break; }
+    if(st){ G.lastRoll = st; $("dres").hidden = false; $("dres").innerHTML = `<b>${st}</b>`; return {sum:st,doubles:false}; } }
   if(loc(p)) World.focusDice(); snd("dice"); const a = 1+Math.floor(Math.random()*6), b = 1+Math.floor(Math.random()*6);
   await W(World.roll(a,b,() => { snd("land"); buzz(12); })); G.lastRoll = a+b; $("dres").hidden = false; $("dres").innerHTML = `${a} + ${b} = <b>${a+b}</b>`; if(a===b){ snd("doubles"); toast(`${p.name} tirou dupla!`, p.color, 1000); }
   log(`${p.name} rolou ${a} + ${b} = ${a+b}${a===b?" (dupla)":""}.`); await T(p.human?260:380); return {sum:G.duel && !p.jail ? await duelSteps(idx,a,b) : a+b, doubles:a===b};
 }
 async function moveSteps(idx, steps){
-  const p = G.players[idx], ms = steps > 13 ? 70 : 160;
-  for(let s=0;s<steps;s++){ p.pos = (p.pos+1)%N; const h = World.hop(idx,p.pos,ms); if(loc(p)) World.followTok(idx); else World.watch(idx); await W(h); snd("step"); if(p.pos===0){ const e = evOf(), v = START_PAY+(e&&e.partida||0), ju = Math.round((p.loan||0)*.1), dv = dividend(idx); gain(idx,v-ju+dv); snd("start"); World.coins(0,20); floatAt(0,"+"+money(v-ju+dv),"up"); log(`${p.name} passou pela Partida e recebeu ${money(v)}${dv?`, mais ${money(dv)} de dividendos`:""}${ju?`, menos ${money(ju)} de juros`:""}.`,"g"); renderPlayers(); } }
+  const p = G.players[idx], ms = steps > 13 ? 70 : 160; if(idx===G.turn){ G.ph = 1; G.mv = (p.pos+steps)%N; }
+  for(let s=0;s<steps;s++){ p.pos = (p.pos+1)%N; const h = World.hop(idx,p.pos,ms); if(loc(p)) World.followTok(idx); else World.watch(idx); await W(h); snd("step"); if(p.pos===G.box && !G.duel){ openBox(idx); renderPlayers(); World.sync(G); touch(); } if(p.pos===0){ const e = evOf(), v = START_PAY+(e&&e.partida||0), ju = Math.round((p.loan||0)*.1), dv = dividend(idx); gain(idx,v-ju+dv); snd("start"); World.coins(0,20); floatAt(0,"+"+money(v-ju+dv),"up"); giveCard(idx); log(`${p.name} passou pela Partida e recebeu ${money(v)}${dv?`, mais ${money(dv)} de dividendos`:""}${ju?`, menos ${money(ju)} de juros`:""}.`,"g"); renderPlayers(); } }
   renderAll();
 }
 async function moveTo(idx, target){ const n = (target-G.players[idx].pos+N)%N; await moveSteps(idx, n||N); }
-async function sendToJail(idx){ const p = G.players[idx]; snd("jail"); buzz(150); toast(`${p.name} foi para a delegacia`, p.color, 1800); log(`${p.name} foi para a delegacia.`,"b"); if(loc(p)) World.focus(JAIL,1.200); p.pos = JAIL; await W(World.fly(idx,JAIL,p.color)); p.jail = 3; World.shake(); renderAll(); await T(500); }
-async function moveAndLand(idx, n){ await moveSteps(idx,n); await landOn(idx); }
+async function sendToJail(idx){ const p = G.players[idx]; snd("jail"); buzz(150); toast(`${p.name} foi para a delegacia`, p.color, 1800); log(`${p.name} foi para a delegacia.`,"b"); if(loc(p)) World.focus(JAIL,1.200); p.pos = JAIL; p.jail = 3; if(idx===G.turn && G.ph) G.ph = 3; await W(World.fly(idx,JAIL,p.color)); World.shake(); renderAll(); await T(500); }
+async function moveAndLand(idx, n){ await moveSteps(idx,n); await landOn(idx); if(idx===G.turn) G.ph = 3; }
+const settled = idx => { if(idx===G.turn && G.ph===2) G.ph = 3; }; // a parada já teve efeito: não repete se o comando mudar de mãos
 
+/* G.ph diz em que ponto a vez está: 0 antes de rolar, 1 andando até G.mv, 2 parou e está resolvendo, 3 resolvido, 4 encerrada */
 async function playTurn(){
-  const idx = G.turn, p = cur(); G.doubles = 0; setBanner(p, loc(p) && G.players.filter(loc).length===1 ? "Sua vez" : `Vez de ${p.name}`); World.release(); World.overview(); renderAll();
-  if(p.human){ if(loc(p)){ viewer = idx; snd("turn"); buzz(40); } setActions([]); } else { setMsg("Pensando na jogada…"); setActions([]); await T(420); await botTradeStep(idx); if(G.over||p.bankrupt) return; }
-  await daily(idx); if(G.over||p.bankrupt) return;
-  if(p.jail > 0){ const how = await jailChoice(idx); if(G.over||p.bankrupt) return;
-    if(how==="roll"){ const r = await rollAnim(idx,false);
-      if(r.doubles){ p.jail = 0; log(`${p.name} tirou dados iguais e saiu da delegacia.`,"g"); await moveAndLand(idx,r.sum); }
-      else { p.jail--; if(p.jail===0){ log(`${p.name} falhou na terceira tentativa e pagou ${money(50)}.`,"b"); await raise(idx,50,"Fiança"); pay(idx,50,-1); if(!p.bankrupt && !G.over) await moveAndLand(idx,r.sum); } else { setMsg(`Não saiu. ${p.jail===1?"Resta 1 tentativa":`Restam ${p.jail} tentativas`}.`); await T(500); } }
-      return finishTurn(idx); } renderAll(); }
-  while(true){ const r = await rollAnim(idx); if(r.doubles && ++G.doubles===3){ log("Três duplas seguidas: direto para a delegacia.","b"); await sendToJail(idx); break; }
+  const idx = G.turn, p = cur(), ph = G.ph||0; if(ph===4) return; if(!ph){ G.doubles = 0; G.db = false; } setBanner(p, loc(p) && (NET.role || G.players.filter(loc).length===1) ? "Sua vez" : `Vez de ${p.name}`); World.release(); World.overview(); renderAll();
+  if(p.human){ if(loc(p)){ viewer = idx; snd("turn"); buzz(40); } setActions([]); } else { setMsg("Pensando na jogada…"); setActions([]); if(!ph){ await T(420); await botTradeStep(idx); if(G.over||p.bankrupt) return; } }
+  if(ph===1) await moveSteps(idx,(G.mv-p.pos+N)%N); if(ph===1 || ph===2){ await landOn(idx); G.ph = 3; if(G.over||p.bankrupt) return; }
+  if(!ph){ await daily(idx); if(G.over||p.bankrupt) return;
+    if(p.jail > 0){ const how = await jailChoice(idx); if(G.over||p.bankrupt) return;
+      if(how==="roll"){ const r = await rollAnim(idx,false);
+        if(r.doubles){ p.jail = 0; log(`${p.name} tirou dados iguais e saiu da delegacia.`,"g"); await moveAndLand(idx,r.sum); }
+        else { p.jail--; if(p.jail===0){ log(`${p.name} falhou na terceira tentativa e pagou ${money(50)}.`,"b"); await raise(idx,50,"Fiança"); pay(idx,50,-1); if(!p.bankrupt && !G.over) await moveAndLand(idx,r.sum); } else { G.ph = 3; setMsg(`Não saiu. ${p.jail===1?"Resta 1 tentativa":`Restam ${p.jail} tentativas`}.`); await T(500); } }
+        return finishTurn(idx); } renderAll(); } }
+  while(!ph || G.db){ if(p.jail > 0) break; const r = await rollAnim(idx); G.db = r.doubles; if(r.doubles && ++G.doubles===3){ G.db = false; log("Três duplas seguidas: direto para a delegacia.","b"); G.ph = 3; await sendToJail(idx); break; }
     await moveAndLand(idx,r.sum); if(G.over||p.bankrupt) return; if(p.jail > 0 || !r.doubles) break; if(p.human){ if(loc(p)) World.overview(); } else { setMsg("Dupla! Joga de novo."); await T(350); } }
   return finishTurn(idx);
 }
@@ -362,20 +370,20 @@ async function jailChoice(idx){
   const v = botJail(idx); if(v==="card"){ p.jailFree--; out(`${p.name} usou o habeas corpus.`); } if(v==="pay"){ pay(idx,50,-1); out(`${p.name} pagou ${money(50)} e saiu da delegacia.`); } return v;
 }
 async function finishTurn(idx){ if(G.duel && duelCheck()) return;
-  const p = G.players[idx]; if(G.over||p.bankrupt) return; if(p.human){ if(loc(p)) World.overview(); await W(ask(idx,"Construa, negocie ou passe a vez.",[{label:"Encerrar turno", value:1, cls:"main big primary"}])); } else { botBuild(idx); botBank(idx); await T(320); } checkGoals(); if(G.duel) duelCheck();
+  const p = G.players[idx]; if(G.over||p.bankrupt) return; if(p.human){ if(loc(p)) World.overview(); await W(ask(idx,"Construa, negocie ou passe a vez.",[{label:"Encerrar turno", value:1, cls:"main big primary"}])); } else { botBuild(idx); botBank(idx); await T(320); } G.ph = 4; checkGoals(); if(G.duel) duelCheck();
 }
 async function landOn(idx){
-  if(G.over) return; const p = G.players[idx], i = p.pos, sq = BOARD[i]; World.landFx(idx,p.color); snd("land"); if(loc(p)) World.focus(i,1,!!sq.price); setMsg(`${sq.name}.`);
+  if(G.over) return; if(idx===G.turn) G.ph = 2; const p = G.players[idx], i = p.pos, sq = BOARD[i]; World.landFx(idx,p.color); snd("land"); if(loc(p)) World.focus(i,1,!!sq.price); setMsg(`${sq.name}.`);
   if(sq.type==="tax"){ log(`${p.name} caiu em ${sq.name}: ${money(sq.amount)}.`,"b"); await raise(idx,sq.amount,sq.name); if(pay(idx,sq.amount,-1)) G.pot = (G.pot||0)+sq.amount; floatAt(i,"−"+money(sq.amount),"down"); renderAll(); await T(600); return; }
   if(sq.type==="gotojail") return sendToJail(idx); if(sq.type==="metro") return metroStop(idx); if(sq.type==="roleta") return roulette(idx); if(sq.type==="chance"||sq.type==="chest") return drawCard(idx,sq.type);
-  if(sq.type==="free"){ const v = G.pot||0; if(v > 0){ G.pot = 0; gain(idx,v); snd("win"); World.coins(i,40); floatAt(i,"+"+money(v),"up"); log(`${p.name} levou o Pote do Feriadão: ${money(v)}!`,"g"); toast(`${p.name} levou o pote: ${money(v)}!`,p.color,2200); renderAll(); await T(900); } else log(`${p.name} curtiu o feriadão. O pote está vazio.`); return; }
+  if(sq.type==="free"){ const v = G.pot||0; settled(idx); if(v > 0){ G.pot = 0; gain(idx,v); snd("win"); World.coins(i,40); floatAt(i,"+"+money(v),"up"); log(`${p.name} levou o Pote do Feriadão: ${money(v)}!`,"g"); toast(`${p.name} levou o pote: ${money(v)}!`,p.color,2200); renderAll(); await T(900); } else log(`${p.name} curtiu o feriadão. O pote está vazio.`); return; }
   if(!sq.price){ await T(200); return; } const owner = G.owners[i];
-  if(owner===-1){ if(!p.human) return botMaybeBuy(idx,i); await T(260); const v = await W2(dlg(idx,{k:"buy",i,fb:"bot"})); if(v==="bot") return botMaybeBuy(idx,i); if(v==="buy" && p.money >= sq.price) buy(idx,i); else await auction(i,idx); await T(550); return; }
-  if(owner!==idx){ const rent = rentFor(i,G.lastRoll), o = G.players[owner]; if(rent > 0 && G.duel && G.pw[idx].on){ G.pw[idx].on = 0; snd("twistGood"); floatAt(i,"Blindado!","gold stamp"); toast(`${p.name} usou o Escudo e não pagou ${money(rent)}`,p.color,2000); log(`O Escudo de ${p.name} anulou ${money(rent)} de aluguel.`,"g"); renderAll(); await T(900); } else if(rent > 0){ log(`${p.name} pagou ${money(rent)} de aluguel a ${o.name} em ${sq.name}.`,p.human?"b":""); setMsg(`Aluguel de ${money(rent)} para ${o.name}.`); toast(`${p.name} paga ${money(rent)} a ${o.name}`,o.color); await raise(idx,rent,`Aluguel de ${sq.name}`); const paid = pay(idx,rent,owner); floatAt(i,"−"+money(rent),"down"); if(paid) market(sector(i),rent); await T(p.human?950:600); } else log(`${p.name} caiu em ${sq.name}, sem aluguel a pagar.`); }
+  if(owner===-1){ if(!p.human) return botMaybeBuy(idx,i); await T(260); const v = await W2(dlg(idx,{k:"buy",i,fb:"bot"})); if(v==="bot") return botMaybeBuy(idx,i); if(v==="buy" && p.money >= priceFor(idx,i)) buy(idx,i); else await auction(i,idx); await T(550); return; }
+  if(owner!==idx){ const rent = rentFor(i,G.lastRoll), o = G.players[owner]; if(rent > 0 && G.duel && G.pw[idx].on){ G.pw[idx].on = 0; snd("twistGood"); floatAt(i,"Blindado!","gold stamp"); toast(`${p.name} usou o Escudo e não pagou ${money(rent)}`,p.color,2000); log(`O Escudo de ${p.name} anulou ${money(rent)} de aluguel.`,"g"); renderAll(); await T(900); } else if(rent >= 60 && p.cards.includes("e")){ settled(idx); spendCard(p,"e"); snd("twistGood"); floatAt(i,"Escudo!","gold stamp"); toast(`O Escudo de ${p.name} anulou ${money(rent)}`,p.color,2000); log(`O Escudo de ${p.name} anulou ${money(rent)} de aluguel.`,"g"); renderAll(); await T(900); } else if(rent > 0){ log(`${p.name} pagou ${money(rent)} de aluguel a ${o.name} em ${sq.name}.`,p.human?"b":""); setMsg(`Aluguel de ${money(rent)} para ${o.name}.`); toast(`${p.name} paga ${money(rent)} a ${o.name}`,o.color); await raise(idx,rent,`Aluguel de ${sq.name}`); const paid = pay(idx,rent,owner); floatAt(i,"−"+money(rent),"down"); if(paid) market(sector(i),rent); await T(p.human?950:600); } else log(`${p.name} caiu em ${sq.name}, sem aluguel a pagar.`); }
   else { log(`${p.name} visitou a própria ${sq.name}.`); if(p.human) await offerBuild(idx,i); }
 }
 function buy(idx, i, price){
-  price = price==null ? BOARD[i].price : price; const p = G.players[idx], sq = BOARD[i]; gain(idx,-price); G.owners[i] = idx; snd("buy"); log(`${p.name} comprou ${sq.name} por ${money(price)}.`,"s"); toast(`${p.name} comprou ${sq.s||sq.name} por ${money(price)}`,p.color); floatAt(i,"Vendido!","gold stamp"); World.beam(i,p.color);
+  const p = G.players[idx], sq = BOARD[i]; if(price==null){ price = priceFor(idx,i); if(p.cards.includes("c")){ spendCard(p,"c"); toast(`${p.name} usou o Cupom`,p.color,1400); } } settled(G.turn); gain(idx,-price); G.owners[i] = idx; snd("buy"); log(`${p.name} comprou ${sq.name} por ${money(price)}.`,"s"); toast(`${p.name} comprou ${sq.s||sq.name} por ${money(price)}`,p.color); floatAt(i,"Vendido!","gold stamp"); World.beam(i,p.color);
   if(sq.group && ownsGroup(idx,sq.group)){ groupSquares(sq.group).forEach(j => World.beam(j,p.color)); snd("twistGood"); log(`${p.name} fechou o grupo ${sq.group}!`,"g"); toast(`${p.name} fechou o grupo ${sq.group}!`,p.color,2000); } renderAll();
 }
 async function offerBuild(idx, i){ if(BOARD[i].type==="prop" && G.houses[i] < 5) await W(dlg(idx,{k:"build",i,fb:0})); }
@@ -384,8 +392,9 @@ async function offerBuild(idx, i){ if(BOARD[i].type==="prop" && G.houses[i] < 5)
 const cardHTML = (kind,t) => `<div class="cd ${kind}"><div class="cb">${kind==="chance"?"?":"R$"}</div><div class="cf"><small>${kind==="chance"?"Sorte ou Revés":"Cofre Comunitário"}</small><p>${esc(t)}</p></div></div>`;
 async function drawCard(idx, kind){
   const p = G.players[idx], deck = kind==="chance" ? G.chanceDeck : G.chestDeck, card = deck.shift(); deck.push(card); snd("card"); log(`${p.name} tirou uma carta: ${card.t}`);
-  ev("C",idx,kind,card.t); if(loc(p)) await modal({cls:"sheet bare", body:cardHTML(kind,card.t)}); else { const c = $("cardx"); c.innerHTML = cardHTML(kind,card.t); c.hidden = false; const w = p.human ? dlg(idx,{k:"card",deck:kind,t:card.t,fb:0}) : 0; await T(1700); c.hidden = true; if(w) await W(w); }
+  ev("C",idx,kind,card.t); if(loc(p)) await W(dlg(idx,{k:"card",deck:kind,t:card.t,fb:0})); else { const c = $("cardx"); c.innerHTML = cardHTML(kind,card.t); c.hidden = false; const w = p.human ? dlg(idx,{k:"card",deck:kind,t:card.t,fb:0}) : 0; await T(1700); c.hidden = true; if(w) await W(w); }
   const toPot = v => { G.pot = (G.pot||0)+v; };
+  if(!(card.v < 0 && card.a==="money") && !["gamble","repairs","payEach"].includes(card.a)) settled(idx);
   switch(card.a){
     case "money": if(card.v >= 0){ gain(idx,card.v); snd("coin"); World.coins(p.pos,14); floatAt(p.pos,"+"+money(card.v),"up"); } else { await raise(idx,-card.v,"Carta"); if(pay(idx,-card.v,-1)) toPot(-card.v); floatAt(p.pos,"−"+money(-card.v),"down"); } break;
     case "gamble": { const win = Math.random() < .5; if(p.human) await W(dlg(idx,{k:"info",tag:"Aposta",title:win?"Deu cara: você ganhou!":"Deu coroa: você perdeu",sub:(win?"Receba ":"Pague ")+money(win?card.win:card.lose),fb:0})); log(`${p.name} ${win?"ganhou "+money(card.win):"perdeu "+money(card.lose)} na aposta.`,win?"g":"b"); if(win){ gain(idx,card.win); snd("coin"); } else { await raise(idx,card.lose,"Aposta"); if(pay(idx,card.lose,-1)) toPot(card.lose); } break; }
@@ -463,9 +472,9 @@ const sn = i => BOARD[i].s||BOARD[i].name;
 function reply(r, e){ if(e.ok) return e.mine ? `Fecha o meu grupo ${e.mine}. Negócio fechado!` : e.net > e.th+e.vol*.5 ? "Aceito agora mesmo!" : "Justo. Aceito."; if(e.poor) return "Eu ficaria sem dinheiro para a próxima rodada."; if(e.breaks) return `Você quer desmontar o meu grupo ${e.breaks}. Vai custar caro.`; if(e.closes) return `Isso fecha o seu grupo ${e.closes}. Preciso de bem mais em troca.`; return e.net > e.th-e.vol*.25 ? "Quase lá. Falta um pouco." : "Não vale a pena para mim."; }
 /* Procura a melhor troca possível com qualquer rival, inclusive as que fecham grupo para os dois lados */
 function findTrade(idx){
-  const p = G.players[idx], spare = BOARD.map((s,i)=>i).filter(i => G.owners[i]===idx && tradable(i) && !(BOARD[i].group && GSQ[BOARD[i].group].every(j => G.owners[j]===idx))), res = botReserve(idx)*.5; let best = null; G.nope = G.nope||{};
+  const p = G.players[idx], spare = BOARD.map((s,i)=>i).filter(i => G.owners[i]===idx && bare(i) && !(BOARD[i].group && GSQ[BOARD[i].group].every(j => G.owners[j]===idx))), res = botReserve(idx)*.5; let best = null; G.nope = G.nope||{};
   for(const o of aliveIdx()){ if(o===idx) continue; const q = G.players[o];
-    const want = BOARD.map((s,i)=>i).filter(i => G.owners[i]===o && tradable(i) && (BOARD[i].group ? GSQ[BOARD[i].group].some(j => G.owners[j]===idx) && !GSQ[BOARD[i].group].every(j => G.owners[j]===o) : BOARD[i].type==="rail" && RAILS.some(j => G.owners[j]===idx)));
+    const want = BOARD.map((s,i)=>i).filter(i => G.owners[i]===o && bare(i) && (BOARD[i].group ? GSQ[BOARD[i].group].some(j => G.owners[j]===idx) && !GSQ[BOARD[i].group].every(j => G.owners[j]===o) : BOARD[i].type==="rail" && RAILS.some(j => G.owners[j]===idx)));
     const useful = spare.map(i => ({i,v:posVal(o,swapOwn(G.owners,[i],o),q.money)-posVal(idx,G.owners,p.money)+posVal(idx,swapOwn(G.owners,[i],-1),p.money)})).sort((a,b) => b.v-a.v).slice(0,6).map(x => x.i), sets = [[],...useful.map(i => [i])]; useful.slice(0,4).forEach((a,k) => useful.slice(k+1,4).forEach(b => sets.push([a,b])));
     for(const w of want) for(const s of sets){ if(s.includes(w) || (BOARD[w].group && s.some(i => BOARD[i].group===BOARD[w].group))) continue; const give = {props:s,cash:0,card:false}, get = {props:[w],cash:0,card:false}, key = [o,w,...s].join(); if((G.nope[idx+":"+key]||0) > G.round) continue;
       let e = evalOffer(idx,o,get,give); if(e.net < 25) continue; if(!evalOffer(o,idx,give,get).ok){ const c = cashFor(o,idx,give,get); if(c < 0 || p.money-c < res) continue; give.cash = q.human ? Math.min(Math.floor((p.money-res)/10)*10,Math.ceil(c*1.050/10)*10) : c; e = evalOffer(idx,o,get,give); }
@@ -511,23 +520,25 @@ async function auction(i, starter){
   log(`Leilão de ${sq.name}!`,"s"); snd("gavel"); World.release(); const show = t => { a.turn = t; renderAuc(); touch(); }; show(-1); await T(500);
   try{ for(let r=0;r<90 && a.act.length;r++){ if(a.lead >= 0 && a.act.length===1) break;
       for(const j of order){ if(!a.act.includes(j) || j===a.lead) continue; if(a.lead >= 0 && a.act.length===1) break; const p = G.players[j], step = a.bid<100?10:a.bid<300?20:50, next = a.bid===0?10:a.bid+step, okv = v => v===0 || ([next,next+50,next+100].includes(v) && v <= p.money); let v = 0; show(j);
-        if(p.human){ snd("turn"); if(!p.remote){ viewer = j; v = await W2(renderAuc(next)); } else { v = await W2(prompt(j,{k:"bid",i,next,fb:-1},okv)); if(v===-1) v = next <= max[j] ? next : 0; } if(!okv(v)) v = 0; }
+        if(p.human){ snd("turn"); if(!p.remote){ viewer = j; v = await W2(hold(j,() => renderAuc(next),-1)); } else v = await W2(prompt(j,{k:"bid",i,next,fb:-1},okv)); if(v===-1) v = next <= max[j] ? next : 0; if(!okv(v)) v = 0; }
         else { await T(430); if(next <= max[j] && next <= p.money) v = max[j]-next > 160 && Math.random() < .35 ? next+50 : next; }
         if(v){ a.bid = v; a.lead = j; a.talk[j] = money(v); log(`${p.name} deu um lance de ${money(v)}.`); snd("bid"); buzz(15); } else { a.act = a.act.filter(x => x!==j); a.talk[j] = "Saiu"; } show(-1); } }
     if(a.lead >= 0){ snd("gavel"); a.talk[a.lead] = "Levou!"; show(-1); await T(800); } }
   finally{ if(G && G.au===a) G.au = null; if(G) renderAuc(); }
-  if(a.lead >= 0) buy(a.lead,i,a.bid); else { log(`Leilão sem lances. ${sq.name} continua com o banco.`); toast("Leilão sem lances","#33546b"); } await T(650);
+  if(a.lead >= 0) buy(a.lead,i,a.bid); else { settled(G.turn); log(`Leilão sem lances. ${sq.name} continua com o banco.`); toast("Leilão sem lances","#33546b"); } await T(650);
 }
 async function W2(p){ const g = G, v = await p; if(G!==g) throw CANCEL; return v; }
 
-const tradable = i => G.owners[i] >= 0 && (!BOARD[i].group || groupHouses(BOARD[i].group).every(h => h===0));
+/* Tudo que tem dono pode ser negociado, a qualquer momento: as obras e a hipoteca vão junto com o imóvel */
+const tradable = i => G.owners[i] >= 0, bare = i => tradable(i) && (!BOARD[i].group || groupHouses(BOARD[i].group).every(h => h===0));
+const freeCash = i => G.players[i].money-(G.au && G.au.lead===i ? G.au.bid : 0); // o lance que está ganhando fica reservado
 const emptySide = () => ({props:[], cash:0, card:false});
 function tradeValid(f, r, give, get){ // give: de f para r · get: de r para f
   const pf = G.players[f], pr = G.players[r];
   if(pf.bankrupt || pr.bankrupt) return false;
   if(!give.props.every(i => G.owners[i] === f && tradable(i))) return false;
   if(!get.props.every(i => G.owners[i] === r && tradable(i))) return false;
-  if(give.cash > pf.money || get.cash > pr.money) return false;
+  if(give.cash > Math.max(0,freeCash(f)) || get.cash > Math.max(0,freeCash(r))) return false;
   if((give.card && pf.jailFree < 1) || (get.card && pr.jailFree < 1)) return false;
   return give.props.length + get.props.length + give.cash + get.cash + (give.card?1:0) + (get.card?1:0) > 0;
 }
@@ -537,31 +548,67 @@ function execTrade(f, r, give, get){
   if(give.card){ A.jailFree--; B.jailFree++; } if(get.card){ B.jailFree--; A.jailFree++; } log(`Negócio fechado: ${A.name} dá ${sideText(give)}; ${B.name} dá ${sideText(get)}.`,"s"); toast(`${A.name} e ${B.name} fecharam negócio`,A.color,2000); snd("trade"); give.props.forEach(i => World.beam(i,B.color)); get.props.forEach(i => World.beam(i,A.color)); if(give.cash) World.transfer(f,r); if(get.cash) World.transfer(r,f); renderAll(); return true;
 }
 const gcol = i => BOARD[i].group ? COLORS[BOARD[i].group] : BOARD[i].type==="rail" ? "#33546b" : "#1c9aa8";
-const itemList = s => { const a = s.props.map(i => `<div class="ti" style="--g:${gcol(i)}"><img src="${World.thumb.land[i]}" alt=""><b>${esc(BOARD[i].s||BOARD[i].name)}</b></div>`); if(s.cash) a.push(`<div class="ti cash"><b>${money(s.cash)}</b></div>`); if(s.card) a.push('<div class="ti cash"><b>Habeas corpus</b></div>'); return a.join("") || '<p class="desc">Nada</p>'; };
+const extra = i => G.mortgaged[i] ? "<small>Hipotecado</small>" : G.houses[i] ? `<small>${buildName(i,G.houses[i])}</small>` : "";
+const itemList = s => { const a = s.props.map(i => `<div class="ti" style="--g:${gcol(i)}"><img src="${World.thumb.land[i]}" alt=""><b>${esc(BOARD[i].s||BOARD[i].name)}${extra(i)}</b></div>`); if(s.cash) a.push(`<div class="ti cash"><b>${money(s.cash)}</b></div>`); if(s.card) a.push('<div class="ti cash"><b>Habeas corpus</b></div>'); return a.join("") || '<p class="desc">Nada</p>'; };
 const twoCols = (a,x,b,y) => `<div class="tcols"><div class="tcol"><h4>${a}</h4>${itemList(x)}</div><div class="tcol"><h4>${b}</h4>${itemList(y)}</div></div>`;
+const lines = new WeakMap(); // propostas para a mesma pessoa esperam em fila
 /* Proposta que chega à mesa: robô avalia, pessoa decide no aparelho dela */
 async function propose(f, to, give, get){
   const A = G.players[f], q = G.players[to]; if(!A || !q || !tradeValid(f,to,give,get)){ toast("Essa troca não vale mais","#33546b"); return false; }
-  if(q.human){ if(q.pend) { toast(`${q.name} já está avaliando uma proposta`,"#33546b"); return false; } q.pend = true; const e = evalOffer(to,f,give,get); let v = 0; try{ v = await dlg(to,{k:"offer",from:f,give,get,warn:e.closes||"",mine:e.mine||"",fb:0}); } finally{ q.pend = false; } if(v===1 && execTrade(f,to,give,get)) return true; toast(`${q.name} recusou a proposta de ${A.name}`,q.color,1800); log(`${q.name} recusou a proposta de ${A.name}.`); return false; }
+  if(q.human){ const g = G, line = lines.get(g)||{}; lines.set(g,line); const before = line[to]; let next; line[to] = new Promise(res => { next = res; }); if(before){ toast(`${q.name} já avalia outra proposta. A de ${A.name} é a próxima.`,"#33546b"); await before; } let v = 0; try{ if(G!==g || g.over || !tradeValid(f,to,give,get)) return false; const e = evalOffer(to,f,give,get); v = await dlg(to,{k:"offer",from:f,give,get,warn:e.closes||"",mine:e.mine||"",fb:0}); if(G!==g) return false; } finally{ next(); } if(v===1 && execTrade(f,to,give,get)) return true; toast(`${q.name} recusou a proposta de ${A.name}`,q.color,1800); log(`${q.name} recusou a proposta de ${A.name}.`); return false; }
   const e = evalOffer(to,f,give,get); if(e.ok && execTrade(f,to,give,get)) return true; toast(`${q.name}: ${reply(to,e)}`,q.color,2200); return false;
 }
 /* Mesa de negociação: conversa com o rival, pergunta de preço, contrapropostas e paciência limitada */
 async function openTrade(pre){
-  if(!G || G.over) return; const me = viewer, A = G.players[me]; if(!A || A.bankrupt) return; const rivals = G.players.map((p,i)=>i).filter(i => i!==me && !G.players[i].bankrupt); if(!rivals.length) return; pre = pre && rivals.includes(pre.to) ? pre : null;
-  const cp = s => ({props:s.props.slice(),cash:s.cash,card:s.card}); let to = pre ? pre.to : rivals[0], give = pre ? cp(pre.give) : emptySide(), get = pre ? cp(pre.get) : emptySide(), el, talk = "", offer = null, shut; const heat = G.heat = G.heat && G.heat.r===G.round ? G.heat : {r:G.round};
+  if(!G || G.over) return; const me = viewer, A = G.players[me]; if(!A || A.bankrupt) return; const rivals = G.players.map((p,i)=>i).filter(i => i!==me && !G.players[i].bankrupt); if(!rivals.length) return; pre = pre && rivals.includes(pre.to) ? {give:emptySide(),get:emptySide(),...pre} : null;
+  const cp = s => ({props:s.props.slice(),cash:s.cash,card:s.card}); let to = pre ? pre.to : rivals[0], give = pre ? cp(pre.give) : emptySide(), get = pre ? cp(pre.get) : emptySide(), el, talk = "", offer = null, shut;
   const bot = () => { const q = G.players[to]; return !q.human && (!q.remote || q.away); }, hi = () => { const q = G.players[to]; if(!bot()) return `${q.name} recebe a proposta e decide.`; const w = BOARD.map((s,i)=>i).filter(i => G.owners[i]===me && tradable(i) && BOARD[i].group && GSQ[BOARD[i].group].filter(j => G.owners[j]===to).length===GSQ[BOARD[i].group].length-1)[0]; return w!=null ? `Tenho interesse em ${sn(w)}. O que você quer?` : "Escolha o que interessa e me diga o que oferece."; };
   const refresh = () => { const ok = tradeValid(me,to,give,get), m = el.querySelector(".mood"), q = G.players[to]; el.querySelector("#propose").disabled = !ok; el.querySelector("#price").hidden = !bot(); el.querySelector("#price").disabled = !get.props.length; el.querySelectorAll("[data-out]").forEach(o => { o.textContent = money((o.dataset.out==="give"?give:get).cash); }); el.querySelectorAll("input[type=range]").forEach(x => { x.value = (x.dataset.k==="give"?give:get).cash; }); el.querySelectorAll(".tp").forEach(b => b.setAttribute("aria-pressed",(b.dataset.k==="give"?give:get).props.includes(+b.dataset.i)));
     const e = ok ? evalOffer(to,me,give,get) : null, mine = ok ? evalOffer(me,to,get,give) : null; el.querySelector(".say").textContent = talk||hi(); const co = el.querySelector("#take"); co.hidden = !offer; m.hidden = !ok || !bot(); if(ok){ const pc = e.ok ? 100 : Math.max(6,Math.min(92,92+(e.net-e.th)/e.vol*70)); m.className = "mood "+(e.ok?"yes":""); m.innerHTML = `<i style="width:${pc}%"></i><span>${e.ok?"Aceitaria":pc > 70?"Quase lá":pc > 35?"Longe de aceitar":"Sem chance"}</span>`; }
     const w = el.querySelector("#warn"), t = !ok ? "" : e.closes ? `Você fecha o grupo ${e.closes}!` : mine.closes ? `Cuidado: ${q.name} fecha o grupo ${mine.closes}.` : mine.me < -mine.vol*.5 ? "Cuidado: você perde valor nesta troca." : ""; w.textContent = t; w.hidden = !t; w.classList.toggle("good",ok && !!e.closes); };
   const change = () => { talk = ""; offer = null; refresh(); };
-  const render = () => { const col = (t,idx,k) => { const p = G.players[idx], l = BOARD.map((s,i)=>i).filter(i => G.owners[i]===idx).sort((a,b) => tradable(b)-tradable(a)||a-b); return `<div class="tcol"><h4>${t}</h4><div class="tgrid">${l.map(i => `<button class="tp" data-k="${k}" data-i="${i}" style="--g:${gcol(i)}" ${tradable(i)?"":'disabled title="O grupo tem construções"'}><img src="${World.thumb.land[i]}" alt=""><b>${esc(sn(i))}</b></button>`).join("")||'<p class="desc">Sem imóveis</p>'}</div><label class="tc"><span>Dinheiro <b data-out="${k}">R$ 0</b></span><input type="range" min="0" max="${Math.floor(Math.max(0,p.money)/10)*10}" step="10" data-k="${k}"></label>${p.jailFree?`<label class="ck"><input type="checkbox" data-k="${k}" ${(k==="give"?give:get).card?"checked":""}> Habeas corpus</label>`:""}</div>`; };
+  const render = () => { const col = (t,idx,k) => { const p = G.players[idx], l = BOARD.map((s,i)=>i).filter(i => G.owners[i]===idx); return `<div class="tcol"><h4>${t}</h4><div class="tgrid">${l.map(i => `<button class="tp" data-k="${k}" data-i="${i}" style="--g:${gcol(i)}" ><img src="${World.thumb.land[i]}" alt=""><b>${esc(sn(i))}${extra(i)}</b></button>`).join("")||'<p class="desc">Sem imóveis</p>'}</div><label class="tc"><span>Dinheiro <b data-out="${k}">R$ 0</b></span><input type="range" min="0" max="${Math.floor(Math.max(0,freeCash(idx))/10)*10}" step="10" data-k="${k}"></label>${p.jailFree?`<label class="ck"><input type="checkbox" data-k="${k}" ${(k==="give"?give:get).card?"checked":""}> Habeas corpus</label>`:""}</div>`; };
     el.querySelector(".mbody").innerHTML = `<div class="who">${rivals.map(i => `<button class="wp ${i===to?"on":""}" data-to="${i}" style="--c:${G.players[i].color}"><span class="av">${face(G.players[i])}</span>${esc(G.players[i].name)}<small>${G.players[i].human?"Pessoa":trait(i).tag}</small></button>`).join("")}</div><div class="talk" style="--c:${G.players[to].color}"><p class="say" role="status"></p><button class="btn sm main" id="take" hidden>Aceitar contraproposta</button></div><div class="mood"></div><p class="tip" id="warn" hidden></p><div class="tcols">${col("Você oferece",me,"give")}${col(esc(G.players[to].name)+" entrega",to,"get")}</div>`;
     el.querySelectorAll("[data-to]").forEach(b => b.onclick = () => { to = +b.dataset.to; give = emptySide(); get = emptySide(); talk = ""; offer = null; render(); }); const sd = e => e.dataset.k==="give" ? give : get; el.querySelectorAll(".tp").forEach(b => b.onclick = () => { const x = sd(b), i = +b.dataset.i; x.props = x.props.includes(i) ? x.props.filter(y => y!==i) : [...x.props,i]; change(); });
     el.querySelectorAll("input[type=range]").forEach(x => x.oninput = () => { sd(x).cash = +x.value; change(); }); el.querySelectorAll("input[type=checkbox]").forEach(c => c.onchange = () => { sd(c).card = c.checked; change(); }); el.querySelector("#take").onclick = () => { if(!offer) return; give = cp(offer.give); get = cp(offer.get); offer = null; go(); }; refresh(); };
-  const go = () => { if(!tradeValid(me,to,give,get)) return; const q = G.players[to]; if(bot()){ const e = evalOffer(to,me,give,get); if(!e.ok){ heat[to] = (heat[to]||0)+1; if(heat[to] > 5){ talk = "Chega por agora. Volte na próxima rodada."; offer = null; } else { offer = counter(to,me,give,get); talk = reply(to,e)+(offer?" "+offer.say:""); } snd("pay"); return refresh(); } if(heat[to] > 5){ talk = "Chega por agora. Volte na próxima rodada."; return refresh(); } }
+  const go = () => { if(!tradeValid(me,to,give,get)) return; const q = G.players[to]; if(bot()){ const e = evalOffer(to,me,give,get); if(!e.ok){ offer = counter(to,me,give,get); talk = reply(to,e)+(offer?" "+offer.say:""); snd("pay"); return refresh(); } }
     shut("sent"); if(G.guest){ send("trade",{to,give,get}); if(!bot()) toast(`Proposta enviada a ${q.name}`,q.color); } else propose(me,to,give,get); };
   const price = () => { offer = counter(to,me,give,get); if(evalOffer(to,me,give,get).ok) talk = "Do jeito que está eu já aceito."; else if(offer) talk = offer.say; else { const e = evalOffer(to,me,give,get); talk = e.breaks ? "Meu grupo completo não está à venda." : "Você não tem nada que me convença agora."; } refresh(); };
   await modal({title:"Negociar",dismiss:true,cls:"wide trade",buttons:[{label:"Fechar",value:false},{label:"Quanto você quer?",id:"price",fn:price},{label:"Propor",cls:"main",id:"propose",fn:go}],onMount:(d,c) => { el = d; shut = c; render(); }});
+}
+
+/* ---------- Cartas na manga ----------
+   Ficam com o jogador (até 3) como letras em p.cards. Escudo e Cupom agem sozinhos; as outras são usadas antes de rolar. */
+const POWER = {e:{n:"Escudo",d:"Anula sozinho o próximo aluguel de R$ 60 ou mais.",auto:1}, c:{n:"Cupom",d:"Sua próxima compra no banco sai pela metade do preço, sozinho.",auto:1}, d:{n:"Dado viciado",d:"Escolha quantas casas andar, de 1 a 6, em vez de rolar."}, p:{n:"PIX coletivo",d:"Cada rival paga R$ 80 a você."}, n:{n:"Denúncia",d:"Mande um rival para a delegacia."}, o:{n:"Obra relâmpago",d:"Ganhe um nível de obra no seu melhor imóvel."}};
+const HAND = 3, spendCard = (p, c) => { p.cards = p.cards.replace(c,""); };
+function giveCard(idx, c = pick(Object.keys(POWER))){ const p = G.players[idx]; if(G.duel || p.bankrupt || p.cards.length >= HAND) return ""; p.cards += c; log(`${p.name} ganhou uma carta na manga.`,"g"); if(loc(p)) toast(`Carta na manga: ${POWER[c].n}`,p.color,1600); return c; }
+const freeRivals = idx => aliveIdx().filter(j => j!==idx && !G.players[j].jail);
+const usable = (idx, c) => c==="n" ? freeRivals(idx).length > 0 : c==="o" ? freeSpot(idx)!=null : !POWER[c].auto;
+/* Devolve quantas casas andar, se a carta foi o Dado viciado */
+async function usePower(idx, v){
+  const p = G.players[idx], c = String(v||"")[0], n = +String(v||"").slice(1); if(!POWER[c] || !p.cards.includes(c) || !usable(idx,c)) return 0; if(c==="d" && !(n >= 1 && n <= 6)) return 0; if(c==="n" && !freeRivals(idx).includes(n)) return 0;
+  spendCard(p,c); snd("event"); toast(`${p.name} usou ${POWER[c].n}`,p.color,1700); log(`${p.name} usou a carta ${POWER[c].n}.`,"s"); renderAll(); await T(500);
+  if(c==="d") return n; if(c==="p"){ for(const j of aliveIdx()) if(j!==idx && !G.over) pay(j,80,idx); } else if(c==="n") await sendToJail(n); else if(c==="o"){ const i = freeSpot(idx); if(i!=null){ G.houses[i]++; snd("build"); World.beam(i,p.color); floatAt(i,"Obra grátis","gold stamp"); log(`${p.name} ergueu ${buildName(i,G.houses[i])} em ${BOARD[i].name} sem pagar.`,"g"); } }
+  renderAll(); await T(400); return 0;
+}
+/* O robô usa a carta quando ela rende de verdade */
+function botPower(idx){
+  const p = G.players[idx], has = c => p.cards.includes(c) && usable(idx,c); if(lvOf(idx)==="easy" && Math.random() < .6) return ""; if(has("o")) return "o"; if(has("p")) return "p";
+  if(has("n")){ const t = freeRivals(idx).sort((a,b) => netWorth(b)-netWorth(a))[0]; if(netWorth(t) > netWorth(idx)) return "n"+t; }
+  if(has("d")){ const sc = k => { const i = (p.pos+k)%N, s = BOARD[i], o = G.owners[i]; if(s.type==="gotojail") return -200; if(s.type==="tax") return -s.amount; if(s.type==="free") return G.pot||0; if(!s.price) return 0; return o===-1 ? (p.money > s.price+80 ? valueIf(idx,i)-s.price : 0) : o===idx ? 0 : -rentFor(i,k); }; const b = [1,2,3,4,5,6].map(k => ({k,v:sc(k)+(G.box===(p.pos+k)%N?150:0)})).sort((a,z) => z.v-a.v)[0]; if(b.v > 90) return "d"+b.k; }
+  return "";
+}
+const pickPower = idx => { const p = G.players[idx], cs = [...new Set(p.cards)], act = c => c==="d" ? `<div class="pks">${[1,2,3,4,5,6].map(k => `<button data-v="d${k}"><b>${k}</b>${esc(sn((p.pos+k)%N))}</button>`).join("")}</div>` : c==="n" ? `<div class="pks">${freeRivals(idx).map(j => `<button data-v="n${j}"><b>${esc(G.players[j].name)}</b></button>`).join("")}</div>` : usable(idx,c) ? `<div class="pks"><button data-v="${c}"><b>Usar agora</b></button></div>` : "";
+  return modal({title:"Cartas na manga",sub:"Uma por vez de jogar. Você guarda até 3.",dismiss:true,cls:"wide",body:`<div class="golpes">${cs.map(c => `<div class="pw"><b>${POWER[c].n}</b> ${POWER[c].d}${c==="o" && !usable(idx,c)?" Agora não há onde construir.":""}${act(c)}</div>`).join("")}</div>`,buttons:[{label:"Voltar",value:""}],onMount:(d,close) => d.querySelectorAll("[data-v]").forEach(b => b.onclick = () => close(b.dataset.v))}).then(v => v||""); };
+/* ---------- Caixa surpresa: fica no tabuleiro até alguém passar ou parar nela ---------- */
+function dropBox(){ if(G.duel) return; const l = BOARD.map((x,i) => i).filter(i => i%SIDE && !G.players.some(p => p.pos===i)); G.box = pick(l); log(`Uma caixa surpresa apareceu em ${sn(G.box)}.`,"s"); toast(`Caixa surpresa em ${sn(G.box)}! Quem passar leva.`,"#8b5cd6",2200); }
+function openBox(idx){ const p = G.players[idx], i = G.box; G.box = -1; snd("win"); World.coins(i,24); if(p.cards.length < HAND && Math.random() < .45){ const c = giveCard(idx); floatAt(i,"Carta!","gold stamp"); toast(`${p.name} abriu a caixa e ganhou uma carta`,p.color,1800); return c; } const v = pick([100,150,200,250,300,500])*(evOf()&&evOf().box||1); gain(idx,v); floatAt(i,"+"+money(v),"up"); log(`${p.name} abriu a caixa surpresa: ${money(v)}.`,"g"); toast(`${p.name} abriu a caixa: ${money(v)}!`,p.color,1800); }
+const priceFor = (idx, i) => Math.round(BOARD[i].price*(evOf()&&evOf().buy||1)*(G.players[idx].cards.includes("c")?.5:1));
+/* ---------- Votação: a mesa inteira decide, cada um no seu aparelho ---------- */
+async function votacao(title, sub, a, b, bot, done){
+  snd("event"); log(`Votação: ${title}.`,"s"); toast(`Votação: ${title}`,"#0b6477",1600); const who = aliveIdx(), q = k => dlg(k,{k:"dil",title,sub,a,b,who:nm(k),vote:1,fb:+bot(k)}), out = {}; setMsg("A mesa está votando…");
+  const far = who.filter(k => G.players[k].human && G.players[k].remote).map(async k => { out[k] = +await q(k); }); for(const k of who) if(loc(G.players[k])) out[k] = +await W2(q(k)); else if(!G.players[k].human) out[k] = +bot(k); await W(Promise.all(far)); if(far.length < who.length) await T(500);
+  const y = who.filter(k => out[k]===1).length, n = who.length-y, pass = y > n; return {title:`${title}: ${pass?b:a}`, text:`${y > n ? y+" a "+n : n+" a "+y}${y===n?", e o empate mantém tudo como está":""}. ${done(pass)}`, who, bad:false};
 }
 
 /* ---------- Eventos e reviravoltas ---------- */
@@ -655,25 +702,51 @@ const TWISTS = [
     return {title:"Auditoria surpresa", text:`Acharam notas frias na ${STOCKS[k].n}. ${nm(b)}, no controle, pagou ${money(v)} e a ação caiu 20%.`, who:[b], bad:true}; }},
   {run(){ const b = byWorth().pop(), l = STOCKS.map((x,k) => k).filter(k => SHARES-held(k) >= 3 && G.players[b].sh[k] <= SHARE_MAX-3); if(!l.length) return null; const k = pick(l); G.players[b].sh[k] += 3;
     return {title:"Ações na gaveta", text:`${nm(b)} achou 3 ações da ${STOCKS[k].n} no fundo da gaveta. Valem ${money(3*G.stk[k])}.`, who:[b]}; }},
-  {run(){ const k = pick(aliveIdx()), c = Math.floor(Math.random()*STOCKS.length), up = Math.random() < .5 ? 1 : -1; return dilema(k,"Dica quente",`Um ex-diretor da ${STOCKS[c].n} vende por ${money(150)} a verdade sobre a próxima rodada.`,"Recusar",`Comprar por ${money(150)}`,1,win => { if(win==null) return `${nm(k)} não quis saber da dica.`; toPot(k,150); G.bo = {k:c,u:up,ok:true}; return `A dica vazou para a mesa toda: a ${STOCKS[c].n} vai ${up > 0?"subir":"cair"} na próxima rodada. Desta vez é certeza.`; },G.players[k].money > 900); }}
+  {run(){ const k = pick(aliveIdx()), c = Math.floor(Math.random()*STOCKS.length), up = Math.random() < .5 ? 1 : -1; return dilema(k,"Dica quente",`Um ex-diretor da ${STOCKS[c].n} vende por ${money(150)} a verdade sobre a próxima rodada.`,"Recusar",`Comprar por ${money(150)}`,1,win => { if(win==null) return `${nm(k)} não quis saber da dica.`; toPot(k,150); G.bo = {k:c,u:up,ok:true}; return `A dica vazou para a mesa toda: a ${STOCKS[c].n} vai ${up > 0?"subir":"cair"} na próxima rodada. Desta vez é certeza.`; },G.players[k].money > 900); }},
+  /* --- cartas e caixas --- */
+  {run(){ if(G.duel) return null; const who = aliveIdx().filter(k => giveCard(k)); return who.length ? {title:"Baralho novo", text:`Chegou carta na manga para ${who.map(nm).join(", ")}.`, who} : null; }},
+  {run(){ if(G.duel) return null; const k = aliveIdx().filter(k => G.players[k].cards.length)[0]; if(k==null || aliveIdx().length < 2) return null; const l = aliveIdx(), h = l.map(j => G.players[j].cards); l.forEach((j,n) => { G.players[j].cards = h[(n+1)%l.length]; }); return {title:"Ventania na mesa", text:"As cartas na manga voaram: cada um ficou com as do jogador seguinte.", who:l, bad:true}; }},
+  {run(){ if(G.duel) return null; dropBox(); const w = byWorth().pop(), v = 150; gain(w,v); return {title:"Caminhão tombado", text:`Uma caixa surpresa caiu em ${sn(G.box)}, e ${nm(w)} ganhou ${money(v)} para ajudar na limpeza.`, who:[w]}; }},
+  /* --- confusões --- */
+  {run(){ const l = aliveIdx().filter(k => G.players[k].money > 50); if(l.length < 2) return null; const [a,b] = shuffle(l), A = G.players[a], B = G.players[b], d = A.money-B.money; if(Math.abs(d) < 60 || Math.abs(d) > 700) return null; gain(a,-d); gain(b,d); return {title:"Contas trocadas", text:`O banco confundiu as senhas: ${nm(a)} e ${nm(b)} trocaram todo o dinheiro em caixa.`, who:[a,b], bad:true}; }},
+  {run(){ const l = aliveIdx().filter(k => !G.players[k].jail); if(!l.length) return null; const k = pick(l), i = pickSq(j => BOARD[j].price && j!==G.players[k].pos); G.players[k].pos = i; World.beam(i,"#38d8a8"); return {title:"Disco voador", text:`${nm(k)} foi abduzido e devolvido em ${BOARD[i].name}. Ninguém cobra aluguel de quem cai do céu.`, who:[k]}; }},
+  {run(){ const l = aliveIdx().filter(k => !G.players[k].jail); if(l.length < 2) return null; const k = pick(l), p = G.players[k]; gain(k,500); p.pos = JAIL; p.jail = 2; snd("jail"); return {title:"Reality show", text:`${nm(k)} ganhou ${money(500)} para ficar confinado. O estúdio fica na delegacia.`, who:[k]}; }},
+  {run(){ const k = aliveIdx().filter(k => !G.players[k].jail).sort((a,b) => G.players[a].pos-G.players[b].pos)[0]; if(k==null) return null; G.players[k].pos = 0; gain(k,START_PAY); World.coins(0,20); return {title:"Trio elétrico", text:`${nm(k)} pegou carona até a Partida e recebeu ${money(START_PAY)}.`, who:[k]}; }},
+  {run(){ const g = Object.keys(GROUPS).filter(g => groupHouses(g).some(h => h > 0)); if(!g.length) return null; const x = pick(g), l = groupSquares(x).filter(i => G.houses[i] > 0); l.forEach(i => { G.houses[i]--; flashSq(i); }); return {title:"Enchente", text:`A água subiu no grupo ${x}: ${l.map(sn).join(", ")} perderam um nível de obra.`, who:[...new Set(l.map(i => G.owners[i]))], bad:true}; }},
+  {run(){ const l = BOARD.map((x,i) => i).filter(i => G.mortgaged[i]); if(!l.length) return null; const i = pick(l), o = G.owners[i]; G.mortgaged[i] = false; World.beam(i,G.players[o].color); return {title:"Hipoteca perdoada", text:`O gerente rasgou o contrato: ${BOARD[i].name}, de ${nm(o)}, está quitado.`, who:[o]}; }},
+  {run(){ const n = k => owned(k).filter(i => BOARD[i].stadium).length, l = aliveIdx().filter(n); if(!l.length) return null; const win = Math.random() < .5; l.forEach(k => win ? gain(k,n(k)*100) : toPot(k,n(k)*60)); return {title:win?"Final do campeonato":"Portões fechados", text:win?`Casa cheia: ${money(100)} por estádio para ${l.map(nm).join(", ")}.`:`Briga de torcida: multa de ${money(60)} por estádio para ${l.map(nm).join(", ")}.`, who:l, bad:!win}; }},
+  {run(){ const n = k => owned(k).filter(i => BOARD[i].type==="util").length, l = aliveIdx().filter(n); if(!l.length) return null; l.forEach(k => toPot(k,n(k)*80)); return {title:"Gato na fiação", text:`Descobriram ligações clandestinas. ${l.map(nm).join(", ")} pagou ${money(80)} por companhia.`, who:l, bad:true}; }},
+  {run(){ const who = aliveIdx(), v = who.map(k => { const x = pick([50,100,150,200,250,300]); gain(k,x); return `${nm(k)} ${money(x)}`; }); return {title:"Chuva de prêmios", text:v.join(", ")+".", who}; }},
+  /* --- mais dilemas --- */
+  {run(){ const l = aliveIdx().filter(k => G.players[k].money >= 400); if(!l.length) return null; const k = pick(l); return dilema(k,"Dobro ou nada",`Um desconhecido propõe cara ou coroa valendo ${money(300)}.`,"Melhor não",`Apostar ${money(300)}`,.5,win => { if(win==null) return `${nm(k)} não caiu na conversa.`; if(win){ gain(k,300); return `Deu cara! ${nm(k)} ganhou ${money(300)}.`; } toPot(k,300); return `Deu coroa. ${nm(k)} perdeu ${money(300)}.`; }); }},
+  {run(){ const k = byWorth().pop(), i = pickSq(j => BOARD[j].price && G.owners[j]===-1 && BOARD[j].price/2 <= G.players[k].money-60); if(i==null) return null; const v = BOARD[i].price/2; World.focus(i,1,true); return dilema(k,"Oferta de amigo",`O corretor segurou ${BOARD[i].name} para você por ${money(v)}, metade do preço.`,"Deixar passar",`Comprar por ${money(v)}`,1,win => { if(win==null) return `${nm(k)} deixou passar ${BOARD[i].name}.`; buy(k,i,v); return `${nm(k)} levou ${BOARD[i].name} por ${money(v)}.`; },true); }},
+  {run(){ const l = aliveIdx().filter(k => freeSpot(k)!=null && G.players[k].money > 150); if(!l.length) return null; const k = pick(l), i = freeSpot(k); return dilema(k,"Pedreiro apressado",`Ele ergue uma obra em ${sn(i)} por ${money(60)}. Barato demais?`,"Dispensar",`Pagar ${money(60)}`,.7,win => { if(win==null) return `${nm(k)} dispensou o pedreiro.`; toPot(k,60); if(win){ G.houses[i]++; World.beam(i,G.players[k].color); return `Ficou ótimo: ${sn(i)} ganhou ${buildName(i,G.houses[i])}.`; } return `Ele sumiu com o dinheiro. ${sn(i)} ficou como estava.`; },true); }},
+  /* --- votações --- */
+  {run(){ if(aliveIdx().length < 3) return null; const top = byWorth()[0], v = Math.min(400,Math.max(100,Math.round(netWorth(top)*.06/10)*10)); return votacao("Taxar o mais rico?",`Se passar, ${nm(top)} paga ${money(v)} ao Pote do Feriadão.`,"Não taxar","Taxar",k => k!==top,ok => { if(!ok) return `${nm(top)} respirou aliviado.`; toPot(top,v); return `${nm(top)} pagou ${money(v)} ao pote.`; }); }},
+  {run(){ const l = aliveIdx(); if(l.length < 3 || (G.pot||0) < 200) return null; const v = Math.floor(G.pot/l.length/10)*10; return votacao("Dividir o pote?",`Há ${money(G.pot)} no Pote do Feriadão. Dá ${money(v)} para cada um.`,"Deixar acumular","Dividir agora",k => k!==byWorth()[0] || Math.random() < .5,ok => { if(!ok) return "O pote continua na praia."; l.forEach(k => gain(k,v)); G.pot -= v*l.length; return `Cada jogador recebeu ${money(v)}.`; }); }},
+  {run(){ if(aliveIdx().length < 3) return null; const r = k => owned(k).reduce((t,i) => t+(BOARD[i].type==="prop"?rentFor(i,7):40),0), l = aliveIdx().slice().sort((a,b) => r(b)-r(a)), hi = l.slice(0,Math.floor(l.length/2)); return votacao("Congelar aluguéis?","Se passar, ninguém paga aluguel nesta rodada.","Cobrar normal","Congelar",k => !hi.includes(k),ok => { if(!ok) return "Os aluguéis continuam valendo."; G.event = {id:"congelado"}; return "Ninguém paga aluguel até o fim da rodada."; }); }},
+  {run(){ const l = aliveIdx(); if(l.length < 3) return null; return votacao("Festa de rua?",`Cada um paga ${money(50)}. Se passar, todos ganham uma carta na manga.`,"Sem festa","Fazer a festa",k => G.players[k].money > 200 && G.players[k].cards.length < HAND,ok => { if(!ok) return "A rua ficou em silêncio."; l.forEach(k => { toPot(k,50); giveCard(k); }); return "Foi um festão. Quem tinha espaço ganhou uma carta."; }); }}
 ];
 /* Sorteia sem repetir: só volta a sair o que já saiu depois que metade da lista passou */
 function fresh(key, n){ const u = G[key] = (G[key]||[]).slice(-Math.floor(n/2)); return shuffle(Array.from({length:n},(_,i) => i).filter(i => !u.includes(i))); }
 async function news(r){
   renderAll(); log(`${r.title}: ${r.text}`,r.bad?"b":"g"); snd(r.bad?"twistBad":"twistGood"); if(r.bad) World.shake(); const hs = G.over ? [] : r.who.filter(i => G.players[i].human); hs.filter(i => G.players[i].remote).forEach(i => dlg(i,{k:"info",tag:"Plantão",title:r.title,sub:r.text,fb:0}));
-  if(hs.some(i => !G.players[i].remote)) await showSpec(viewer,{k:"info",tag:"Plantão",title:r.title,sub:r.text}); else toast(r.text,r.bad?"#c0392b":"#1f9d57",2600);
+  if(hs.some(i => !G.players[i].remote)){ const w = showSpec(viewer,{k:"info",tag:"Plantão",title:r.title,sub:r.text}); if(!NET.role) await w; } else toast(r.text,r.bad?"#c0392b":"#1f9d57",2600);
 }
 async function twist(){ for(const i of fresh("twU",TWISTS.length)){ const r = await TWISTS[i].run(); if(!r) continue; G.twU.push(i); if(!r.done) await news(r); return i; } }
 async function rollEvent(){
-  G.event = Math.random() < .8 ? {id:EVENTS[fresh("evU",EVENTS.length)[0]].id} : null; const e = evOf(); if(e) G.evU.push(EVENTS.indexOf(e)); moveStocks(); renderAll(); insets(); if(e){ snd("event"); toast(`${e.title}: ${e.text}`,"#0b6477",2400); log(`Evento: ${e.title}. ${e.text}`,"s"); }
+  G.event = Math.random() < .8 ? {id:EVENTS[fresh("evU",EVENTS.length).filter(i => !EVENTS[i].only)[0]].id} : null; const e = evOf(); if(e) G.evU.push(EVENTS.indexOf(e)); moveStocks(); renderAll(); insets(); if(e){ snd("event"); toast(`${e.title}: ${e.text}`,"#0b6477",2400); log(`Evento: ${e.title}. ${e.text}`,"s"); }
   for(const x of (G.later||[]).filter(x => x.r <= G.round)){ G.later = G.later.filter(y => y!==x); if(G.players[x.k].bankrupt) continue; if(x.v) gain(x.k,x.v); await news({title:x.v?"O quiosque bombou!":"O quiosque fechou", text:x.v?`${nm(x.k)} recebeu ${money(x.v)} da sociedade.`:`${nm(x.k)} perdeu o investimento, mas ganhou uma camiseta.`, who:[x.k], bad:!x.v}); }
-  if(G.round >= 2 && Math.random() < .6) await twist();
+  if(!G.duel && G.box < 0 && Math.random() < .6) dropBox();
+  if(G.round >= 2 && Math.random() < .7) await twist();
   checkEnd();
 }
 /* Imprevistos do dia a dia: pequenos, rápidos, sem janela, no começo da vez */
 const DAILY = [
   ["achou uma nota de cinquenta no casaco",50],["vendeu o sofá velho",90],["ganhou a rifa da igreja",120],["recebeu um cashback esquecido",60],["alugou a vaga da garagem",80],["ganhou o concurso de coxinha",130],["achou um comprador para a coleção de tampinhas",70],["recebeu uma restituição atrasada",110],
-  ["furou o pneu na marginal",-60],["esqueceu a torneira aberta",-50],["perdeu a comanda no bar",-80],["pagou a pizza da mesa inteira",-90],["levou o cachorro ao veterinário",-70],["derrubou o celular na privada",-120],["comprou curso de como ficar rico",-100],["pagou estacionamento de shopping",-40]
+  ["furou o pneu na marginal",-60],["esqueceu a torneira aberta",-50],["perdeu a comanda no bar",-80],["pagou a pizza da mesa inteira",-90],["levou o cachorro ao veterinário",-70],["derrubou o celular na privada",-120],["comprou curso de como ficar rico",-100],["pagou estacionamento de shopping",-40],
+  ["vendeu brigadeiro na praia",80],["ganhou o bingo da paróquia",110],["achou dinheiro na calça lavada",40],["alugou a casa para um comercial",140],["vendeu figurinha rara da Copa",90],["ganhou aposta com o cunhado",70],
+  ["levou uma bolada na janela",-60],["pediu açaí com todos os adicionais",-50],["perdeu o voo e remarcou",-110],["emprestou para o cunhado",-90],["queimou o chuveiro no frio",-70],["assinou três serviços sem querer",-80]
 ];
 async function daily(idx){
   if(G.round < 2 || Math.random() > .14) return; const k = fresh("dyU",DAILY.length)[0], [t,v] = DAILY[k], p = G.players[idx]; if(v < 0 && p.money < -v+60) return; G.dyU.push(k);
@@ -702,7 +775,7 @@ const GOALS = {
   grupo:{t:"Fechar um grupo de cor",f:i => Object.keys(GROUPS).some(g => ownsGroup(i,g))}, obra:{t:"Erguer uma obra nível 5",f:i => owned(i).some(j => G.houses[j]===5)}, aero:{t:"Ter 3 aeroportos",f:i => RAILS.filter(j => G.owners[j]===i).length > 2},
   oito:{t:"Ter 8 imóveis",f:i => owned(i).length > 7}, estadio:{t:"Ter 4 estádios",f:i => owned(i).filter(j => BOARD[j].stadium).length > 3}, caixa:{t:"Juntar R$ 3.000 em caixa",f:i => G.players[i].money >= 3000 && !G.players[i].loan}, cia:{t:"Ter 2 companhias",f:i => UTILS.filter(j => G.owners[j]===i).length > 1}, ctrl:{t:"Controlar uma empresa",f:i => STOCKS.some((x,k) => boss(k)===i)}, acoes:{t:"Ter 15 ações",f:i => (G.players[i].sh||[]).reduce((a,b) => a+b,0) > 14}, cores:{t:"Ter imóveis de 6 cores",f:i => new Set(owned(i).map(j => BOARD[j].group).filter(Boolean)).size > 5}
 };
-function setupExtras(){ G.players.forEach(p => { p.loan = p.loan||0; p.sh = STOCKS.map((x,k) => (p.sh||[])[k]||0); }); const old = G.stk||[]; G.stk = STOCKS.map((x,k) => old[k]||100); G.stp = STOCKS.map((x,k) => (G.stp||[])[k]||G.stk[k]); G.ac = STOCKS.map((x,k) => (G.ac||[])[k]||0); G.sk = STOCKS.map((x,k) => (G.sk||[])[k]||[G.stp[k],G.stk[k]]); if(!G.guest && G.bo===undefined) rumor(); G.goals = G.goals||shuffle(Object.keys(GOALS)).slice(0,3).map(k => ({k,by:-1})); }
+function setupExtras(){ if(G.box===undefined) G.box = -1; G.players.forEach(p => { if(typeof p.cards!=="string") p.cards = G.duel||G.guest ? "" : pick(Object.keys(POWER)); p.loan = p.loan||0; p.sh = STOCKS.map((x,k) => (p.sh||[])[k]||0); }); const old = G.stk||[]; G.stk = STOCKS.map((x,k) => old[k]||100); G.stp = STOCKS.map((x,k) => (G.stp||[])[k]||G.stk[k]); G.ac = STOCKS.map((x,k) => (G.ac||[])[k]||0); G.sk = STOCKS.map((x,k) => (G.sk||[])[k]||[G.stp[k],G.stk[k]]); if(!G.guest && G.bo===undefined) rumor(); G.goals = G.goals||shuffle(Object.keys(GOALS)).slice(0,3).map(k => ({k,by:-1})); }
 function checkGoals(){ if(G.over||G.guest) return; const order = G.players.map((p,i) => (G.turn+i)%G.players.length); G.goals.forEach(g => { if(g.by >= 0) return; const w = order.find(i => !G.players[i].bankrupt && GOALS[g.k].f(i)); if(w==null) return; const p = G.players[w]; g.by = w; gain(w,GOAL_PAY); snd("twistGood"); World.coins(p.pos,30); floatAt(p.pos,"Meta!","gold stamp"); log(`${p.name} cumpriu a meta "${GOALS[g.k].t}" e ganhou ${money(GOAL_PAY)}.`,"g"); toast(`Meta cumprida por ${p.name}: ${GOALS[g.k].t}. +${money(GOAL_PAY)}`,p.color,2600); renderAll(); }); }
 /* Boato: aposta pública sobre a próxima rodada. Acerta três em cada quatro */
 function rumor(){ G.bo = {k:Math.floor(Math.random()*STOCKS.length), u:Math.random() < .5 ? 1 : -1, ok:Math.random() < .75}; }
@@ -759,7 +832,7 @@ const WHEEL = [{t:"+100",v:100,c:"#ffc93c"},{t:"Obra",a:"obra",c:"#2ea86b"},{t:"
 /* A roda gira na tela de todos e para no setor k */
 function showWheel(k, name){ const b = $("wheel"), a = 360*(S.speed==="normal"?6:4)-(k*45+22.5); b.innerHTML = `<b>Roleta de ${esc(name)}</b><div class="wh"><i></i><div class="wd" style="background:conic-gradient(${WHEEL.map((w,j) => `${w.c} ${j*45}deg ${(j+1)*45}deg`).join(",")})">${WHEEL.map((w,j) => `<span style="transform:rotate(${j*45+22.5}deg)"><u>${w.t}</u></span>`).join("")}</div></div>`; b.hidden = false; const w = b.querySelector(".wd"); void w.offsetWidth; w.style.transform = `rotate(${a}deg)`; for(let t=0;t<16;t++) setTimeout(() => snd("step"),t*t*9); }
 async function roulette(idx){
-  const p = G.players[idx]; if(p.human) await W(ask(idx,"Gire a Roleta da Sorte.",[{label:"Girar a roleta",value:1,cls:"main big primary"}])); const k = Math.floor(Math.random()*8), w = WHEEL[k]; ev("w",idx,k); showWheel(k,p.name); await T(3300); $("wheel").hidden = true;
+  const p = G.players[idx]; if(p.human) await W(ask(idx,"Gire a Roleta da Sorte.",[{label:"Girar a roleta",value:1,cls:"main big primary"}])); const k = Math.floor(Math.random()*8), w = WHEEL[k]; ev("w",idx,k); showWheel(k,p.name); await T(3300); $("wheel").hidden = true; if(!(w.v < 0)) settled(idx);
   if(w.v > 0){ gain(idx,w.v); snd("coin"); World.coins(p.pos,18); floatAt(p.pos,"+"+money(w.v),"up"); log(`${p.name} ganhou ${money(w.v)} na roleta.`,"g"); }
   else if(w.v){ await raise(idx,-w.v,"Roleta"); if(pay(idx,-w.v,-1)) G.pot = (G.pot||0)-w.v; floatAt(p.pos,"−"+money(-w.v),"down"); log(`${p.name} perdeu ${money(-w.v)} na roleta.`,"b"); }
   else if(w.a==="jail"){ await sendToJail(idx); return; } else if(w.a==="hc"){ p.jailFree++; toast(`${p.name} ganhou um habeas corpus`,p.color); log(`${p.name} ganhou um habeas corpus na roleta.`,"g"); }
@@ -837,11 +910,12 @@ async function duelPower(idx){
 }
 
 /* ============================ ONLINE ============================
-   Quem cria a mesa roda a partida. O estado inteiro e os últimos acontecimentos viajam na presença da sala
-   (até 4 KB), então quem chega ou volta recebe tudo. Os outros aparelhos só mostram e respondem perguntas. */
+   Um aparelho por vez roda a partida: começa com quem criou a mesa e passa sozinho para outro jogador se esse
+   aparelho sair da tela, fechar ou perder a rede (veja "troca de comando"). O estado inteiro e os últimos acontecimentos viajam na presença da sala
+   (até 4 KB), então quem chega ou volta recebe tudo. Os outros aparelhos mostram a jogada e respondem perguntas. */
 const EMOTES = ["Boa!","Que azar!","Negocia comigo?","Tô quebrado!","Vou te falir!","Hahaha!"];
 const clip = (s,n) => String(s==null?"":s).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff]/g,"").slice(0,n);
-const NET = {room:null, role:"", gid:"", ring:[], n:0, q:[], qid:Date.now(), seats:[], cmd:Date.now(), cmds:[], res:{}, seen:{}, last:0, queue:[], st:null, busy:false, done:new Set(), hostPeer:"", bubbles:{}, watch:null};
+const NET = {room:null, role:"", gid:"", ring:[], n:0, q:[], qid:Date.now(), seats:[], cmd:Date.now(), cmds:[], res:{}, seen:{}, last:0, queue:[], st:null, busy:false, done:new Set(), lq:[], ep:1, bt:0, raw:null, bubbles:{}, watch:null};
 const PID = (() => { let v = lsGet("magnata.pid"); if(!/^[a-z0-9]{8,16}$/.test(v||"")){ v = Math.random().toString(36).slice(2,12).padEnd(10,"x"); lsSet("magnata.pid",v); } return v; })();
 const bytes = o => new TextEncoder().encode(JSON.stringify(o)).length, isHost = () => NET.role==="host", isGuest = () => NET.role==="guest";
 let netP = null;
@@ -853,28 +927,61 @@ function netOpen(code){ if(!IN_CLAUDE){ if(NET.room && code && NET.code===code) 
 let sent = {}; const say = patch => { if(!NET.room) return; const d = {}; let any = 0; for(const k in patch){ const j = JSON.stringify(patch[k]); if(sent[k]!==j){ sent[k] = j; d[k] = patch[k]; any = 1; } } if(any) NET.room.presence(d).catch(() => { for(const k in d) delete sent[k]; }); }; // só manda o que mudou
 const paint = (b, h) => { if(b.dataset.h!==h){ b.dataset.h = h; b.innerHTML = h; return true; } return false; };
 const others = () => NET.room ? NET.room.peers().filter(p => !p.sameTab) : [];
-const online = pid => others().some(p => p.presence.pid===pid);
+const online = pid => others().some(p => p.presence.pid===pid), present = pid => others().some(p => p.presence.pid===pid && p.presence.vis!==0);
 function netTick(){ if(isHost()) hostTick(); else if(isGuest()) guestTick(); if(NET.watch) NET.watch(); }
 
 /* ---------- quem comanda ---------- */
 function ev(...a){ if(!isHost()) return; NET.ring.push([++NET.n,...a]); if(NET.ring.length > 90) NET.ring.shift(); touch(); }
 let tch = 0; function touch(){ if(!isHost() || tch) return; tch = setTimeout(() => { tch = 0; flush(); },45); }
 function flush(){
-  if(!isHost()) return; const h = {g:NET.gid, name:clip(NET.me.name,12), st:G&&G.gid===NET.gid?(G.over?"over":"play"):"open", seats:NET.seats.map(s => [s.pid,s.name,s.piece]), hp:NET.me.piece}; if(!G || G.gid!==NET.gid) return say({h,s:null,e:null,q:null});
-  const s = {g:NET.gid,t:G.turn,r:G.round,L:G.limit,lv:G.level,sp:S.speed,o:G.owners.map(x => x<0?"-":x).join(""),h:G.houses.join(""),m:G.mortgaged.map(x => x?1:0).join(""),P:G.players.map(p => [p.money,p.pos,p.jail,p.jailFree,p.bankrupt?1:0,p.human?1:0,p.away?1:0,p.loan,...p.sh]),N:G.players.map(p => [p.name,p.piece,p.remote||""]),pot:G.pot,K:G.stk,Kp:G.stp,B:G.bo?[G.bo.k,G.bo.u]:null,M:G.goals.map(g => [g.k,g.by]),ev:G.event?G.event.id:"",ov:G.over?1:0,why:G.why||"",lr:G.lastRoll,msg:clip($("msg").textContent,90),A:G.au||null};
+  if(!isHost()) return; const h = {g:NET.gid, ep:NET.ep, b:NET.bt, name:clip(NET.me.name,12), st:G&&G.gid===NET.gid?(G.over?"over":"play"):"open", seats:NET.seats.map(s => [s.pid,s.name,s.piece]), hp:NET.me.piece}; if(!G || G.gid!==NET.gid) return say({h,s:null,e:null,q:null});
+  const s = {g:NET.gid,t:G.turn,r:G.round,L:G.limit,lv:G.level,sp:G.sp||S.speed,o:G.owners.map(x => x<0?"-":x).join(""),h:G.houses.join(""),m:G.mortgaged.map(x => x?1:0).join(""),P:G.players.map(p => [p.money,p.pos,p.jail,p.jailFree,p.bankrupt?1:0,p.human?1:0,p.away?1:0,p.loan,...p.sh,p.cards]),N:G.players.map(p => [p.name,p.piece,p.pid||p.remote||""]),pot:G.pot,bx:G.box,K:G.stk,Kp:G.stp,B:G.bo?[G.bo.k,G.bo.u]:null,M:G.goals.map(g => [g.k,g.by]),ev:G.event?G.event.id:"",ov:G.over?1:0,why:G.why||"",lr:G.lastRoll,msg:clip($("msg").textContent,90),A:G.au||null,X:[G.ph||0,G.mv||0,G.db?1:0,G.doubles||0,G.ac||[],G.later||[]]};
   const q = NET.q.map(x => x.spec), base = bytes({pid:PID,h,s,q}); let e = NET.ring.slice(); while(e.length && base+bytes(e) > 3700) e.shift(); say({h,s,q,e});
 }
 function hostTick(){
+  if(G && G.gid===NET.gid){ const o = bestHost(); if(o && (epOf(o) > NET.ep || (epOf(o)===NET.ep && String(o.presence.pid) < PID))) return stepDown(false); }
   if(!G || G.gid!==NET.gid){ NET.seats = NET.seats.filter(s => online(s.pid)); others().forEach(p => { const d = p.presence, pid = clip(d.pid,16); if(d.join!==NET.gid || !pid) return; const nm2 = clip(d.name,12).trim()||"Visitante", pc = PIECES.includes(d.piece)?d.piece:"gato", s = NET.seats.find(x => x.pid===pid); if(s){ s.name = nm2; s.want = pc; } else if(NET.seats.length < MAXP-1) NET.seats.push({pid,name:nm2,piece:pc,want:pc}); }); { const u = new Set([NET.me.piece]); NET.seats.forEach(s => { s.piece = u.has(s.want) ? PIECES.find(x => !u.has(x)) : s.want; u.add(s.piece); }); } flush(); return; }
   others().forEach(p => { const d = p.presence, idx = G.players.findIndex(x => x.remote && x.remote===d.pid); if(idx < 0 || d.join!==NET.gid) return;
     if(d.r && typeof d.r==="object") NET.q.slice().forEach(x => { if(x.to===idx && Object.hasOwn(d.r,x.spec.id) && x.ok(d.r[x.spec.id])) settle(x,d.r[x.spec.id]); });
     if(Array.isArray(d.c)) d.c.forEach(c => { if(Array.isArray(c) && Number.isFinite(c[0]) && c[0] > (NET.seen[d.pid]||0)){ NET.seen[d.pid] = c[0]; try{ command(idx,c[1],c[2]); }catch(e){ console.error(e); } } }); });
 }
 function settle(x, v){ NET.q = NET.q.filter(y => y!==x); clearInterval(x.t); if(x.btn) setActions([]); x.res(v); touch(); }
-/* Pergunta a um jogador remoto; se ele sumir ou demorar, o robô assume */
+/* Pergunta a um jogador remoto; se ele sair da tela ou demorar, o robô assume */
+const IDLE = 45, GONE = 8;
 function prompt(to, spec, ok = () => true){ return new Promise(res => { const p = G.players[to], x = {to,res,ok,spec:{...spec,id:"q"+(++NET.qid),to}}; let gone = 0, tm = 0; NET.q.push(x); touch();
-  x.t = setInterval(() => { tm++; gone = online(p.remote) ? 0 : gone+1; if(gone > 25) return away(to); if(tm===45 && spec.k!=="info" && !x.btn && $("actions").hidden){ x.btn = true; setActions([{label:`Robô joga por ${esc(p.name)}`,fn:() => away(to)}]); } },1000); }); }
-function away(idx){ const p = G.players[idx]; if(!p.remote || p.away) return; p.human = false; p.away = true; toast(`${p.name} saiu. O robô assume.`,p.color,2200); log(`${p.name} ficou ausente e o robô assumiu.`); NET.q.filter(x => x.to===idx).forEach(x => settle(x,x.spec.fb)); renderAll(); }
+  x.t = setInterval(() => { tm++; gone = present(p.remote) ? 0 : gone+1; if(gone > GONE || tm >= IDLE) away(to); },1000); }); }
+/* O mesmo prazo vale para quem está no aparelho que comanda */
+function hold(idx, job, fb){ if(!isHost()) return job(); return new Promise(res => { let tm = 0; const x = {to:idx, end:v => { clearInterval(x.t); NET.lq = NET.lq.filter(y => y!==x); res(v); }, fb}; NET.lq.push(x); x.t = setInterval(() => { if(++tm===IDLE-20) hurry(); if(tm >= IDLE) away(idx); },1000); job().then(v => x.end(v)); }); }
+const hurry = () => { toast("Sua vez! Em 20 segundos o robô joga por você","#c0392b",3000); snd("turn"); buzz(200); };
+function away(idx){ const p = G.players[idx]; if(!isHost() || !p.human || p.away) return; p.human = false; p.away = true; toast(`O robô joga por ${p.name} até a volta`,p.color,2200); log(`${p.name} ficou ausente e o robô assumiu.`); NET.q.filter(x => x.to===idx).forEach(x => settle(x,x.spec.fb)); const l = NET.lq.filter(x => x.to===idx); if(l.length){ closeAllModals(); insets(); setActions([]); l.forEach(x => x.end(x.fb)); } renderAll(); }
+function comeBack(){ const p = G && G.players[viewer]; if(!p || !p.away || !NET.role || Date.now()-(NET.bk||0) < 2500) return; NET.bk = Date.now(); if(isGuest()){ ["pid","join","vis"].forEach(k => delete sent[k]); say({pid:PID,join:NET.gid,vis:1}); return send("back"); } p.away = false; p.human = true; toast("Você voltou ao jogo",p.color,1200); setActions([]); renderAll(); }
+
+/* ---------- troca de comando ----------
+   h.ep conta quantas vezes o comando mudou: vale sempre o maior. h.b bate a cada 2,5 s enquanto o aparelho está vivo.
+   Quando o comando some, o primeiro jogador presente, na ordem da mesa, assume com o último estado recebido. */
+const epOf = p => +p.presence.h.ep||1;
+const bestHost = () => others().filter(p => p.presence.h && p.presence.h.g===NET.gid).sort((a,b) => epOf(b)-epOf(a) || (String(a.presence.pid) < String(b.presence.pid) ? -1 : 1))[0];
+const heirs = not => G.players.map(p => p.pid).filter(id => id && id!==not && (id===PID ? !document.hidden : present(id)));
+const stopAsking = () => { NET.q.forEach(x => clearInterval(x.t)); NET.lq.forEach(x => clearInterval(x.t)); NET.q = []; NET.lq = []; closeAllModals(); setActions([]); $("cardx").hidden = $("wheel").hidden = true; NET.asking = false; NET.cur = null; redraw = null; };
+function startHost(ep, me){ NET.role = "host"; NET.ep = G.ep = ep; NET.me = {name:me.name,piece:me.piece}; NET.seats = G.players.filter(p => p.pid && p.pid!==PID).map(p => ({pid:p.pid,name:p.name,piece:p.piece})); NET.ring = []; NET.q = []; NET.lq = []; NET.queue = []; NET.st = null; NET.seen = {}; others().forEach(p => { if(Array.isArray(p.presence.c)) NET.seen[p.presence.pid] = Math.max(0,...p.presence.c.map(c => +c[0]||0)); }); say({pid:PID,vis:1,join:null,r:null,c:null}); NET.cmds = []; NET.res = {}; touch(); }
+/* Este aparelho passa a rodar a partida, do ponto em que ela estava */
+function takeOver(){
+  const s = NET.raw, X = Array.isArray(s.X)?s.X:[], num = v => Number.isFinite(v)?v:0, from = NET.hName; stopAsking(); readState(s); G = {...G, guest:false, au:null, ph:Math.min(4,num(X[0])), mv:num(X[1])%N, db:!!X[2], doubles:num(X[3]), ac:STOCKS.map((x,k) => num((X[4]||[])[k])), later:(Array.isArray(X[5])?X[5]:[]).filter(x => x && G.players[x.k]).map(x => ({r:num(x.r),k:x.k,v:num(x.v)})), chanceDeck:shuffle([...CHANCE]), chestDeck:shuffle([...CHEST]), nope:{}, tradeCd:{}, offered:{}, code:NET.code||"", cash:S.cash};
+  if(G.bo) G.bo.ok = Math.random() < .75; G.players.forEach(p => { p.remote = p.pid && p.pid!==PID ? p.pid : ""; }); const me = G.players[viewer]; if(me.away){ me.away = false; me.human = true; } setupExtras(); startHost((NET.hEp||1)+1,me); renderAuc(); log(`${from||"Quem comandava a mesa"} saiu da tela. A partida continua.`,"s"); runGame(G);
+}
+/* Deixa de comandar. leaving: saindo da tela agora, com o estado final à disposição dos outros */
+function stepDown(leaving){ clearTimeout(tch); tch = 0; if(leaving) flush(); const h = JSON.parse(sent.h||"null"); stopAsking(); NET.role = "guest"; G = {...G, guest:true, au:null}; renderAuc(); NET.raw = JSON.parse(sent.s||"null")||NET.raw; NET.hEp = NET.ep; NET.hName = ""; NET.last = 0; NET.peer = ""; NET.queue = []; NET.st = null; NET.done = new Set(); NET.on = true; NET.dead = "";
+  if(leaving){ say({h:{...h,out:1},q:null,join:NET.gid,name:NET.me.name,piece:NET.me.piece}); if(NET.room && NET.room.now) NET.room.now(); } else { say({h:null,s:null,e:null,q:null,join:NET.gid,name:NET.me.name,piece:NET.me.piece}); lsDel("magnata.save"); guestTick(); } }
+setInterval(() => { if(isHost() && G && G.gid===NET.gid && !G.over){ NET.bt++; flush(); } },2500);
+setInterval(() => { // vigia: alguém precisa estar comandando
+  const now = Date.now(), slept = now-(NET.wk||now) > 2500; NET.wk = now; if(!isGuest() || !G || G.over || G.gid!==NET.gid || !NET.raw || document.hidden || !NET.room || (NET.room.connected && !NET.room.connected())){ NET.dead = ""; NET.seenAt = now; return; }
+  const o = bestHost(), h = o && o.presence.h, id = h ? o.peer+h.b : ""; if(slept || id!==NET.hb){ NET.hb = id; NET.seenAt = now; } const dead = !o ? "gone" : h.out ? "out" : now-NET.seenAt > 9000 ? "stale" : ""; if(dead!==NET.dead){ NET.dead = dead; NET.deadAt = now; if(dead) setMsg("Passando o comando da mesa…"); } if(!dead) return;
+  const k = heirs(o ? o.presence.pid : NET.hPid===PID ? "" : NET.hPid).indexOf(PID); if(k >= 0 && now-NET.deadAt >= ({out:250,gone:2200,stale:0}[dead])+k*2500) takeOver();
+},400);
+document.addEventListener("visibilitychange",() => { if(!NET.role) return; if(document.hidden){ say({vis:0}); if(isHost() && G && G.gid===NET.gid && !G.over && heirs(PID).length) stepDown(true); else if(NET.room && NET.room.now) NET.room.now(); } else { NET.wk = 0; NET.dead = ""; NET.seenAt = Date.now(); say({vis:1}); setTimeout(comeBack,1200); } });
+document.addEventListener("pointerdown",() => { if(NET.role) comeBack(); });
+/* Reabriu o jogo no meio de uma mesa: se outro aparelho já comanda, entra como jogador; senão, volta a comandar */
+async function resumeOnline(s){ const r = await busy("Voltando à mesa",async out => { const x = await netOpen(s.code||""); if(!x) return null; NET.gid = s.gid; for(let k=0;k<20 && !out();k++){ if(bestHost()) return "guest"; await sleep(200); } return "host"; }); if(r===CANCEL) return netClose(); if(r==="guest"){ const m = s.players.find(p => !p.remote)||{}; NET.me = {name:m.name||S.slots[0].name,piece:m.piece||S.slots[0].piece}; return joinLobby(s.gid); } loadGame(r||"solo"); }
 const okProps = a => Array.isArray(a) && a.length <= 43 && a.every(i => Number.isInteger(i) && i >= 0 && i < N) ? [...new Set(a)] : null;
 const okSide = s => { const p = s && okProps(s.props); return p && Number.isInteger(s.cash) && s.cash >= 0 ? {props:p,cash:s.cash,card:!!s.card} : null; };
 function command(idx, op, a){
@@ -886,18 +993,18 @@ function command(idx, op, a){
 function send(op, a){ NET.cmd = Math.max(NET.cmd+1,Date.now()); NET.cmds = [...NET.cmds,[NET.cmd,op,a]].slice(-6); while(NET.cmds.length > 1 && bytes(NET.cmds) > 2600) NET.cmds.shift(); say({c:NET.cmds}); }
 function answer(id, v){ NET.res[id] = v; const k = Object.keys(NET.res); if(k.length > 5) delete NET.res[k[0]]; say({r:{...NET.res}}); }
 function guestTick(){
-  const hp = others().find(p => p.presence.h && p.presence.h.g===NET.gid); if(!hp){ if(NET.on && !NET.lost){ NET.lost = setTimeout(() => { if(G && isGuest() && !G.over){ setMsg("Quem criou a mesa saiu. Esperando voltar…"); setActions([]); } },4000); } return; } clearTimeout(NET.lost); NET.lost = 0; NET.on = true;
+  const hp = bestHost(); if(!hp) return; NET.on = true; if(hp.presence.h.out && NET.raw) return; if(sent.h && sent.h!=="null"){ say({h:null,s:null,e:null,q:null}); lsDel("magnata.save"); }
   const d = hp.presence; if(!d.s || d.s.g!==NET.gid) return; if(!Array.isArray(d.s.P) || !Array.isArray(d.s.N)) return;
-  if(!G || G.gid!==NET.gid){ const me = d.s.N.findIndex(n => n[2]===PID); if(me < 0){ leaveOnline(); modal({title:"A partida começou sem você",sub:"A mesa estava cheia. Peça para entrar na próxima.",buttons:[{label:"Certo",value:1,cls:"main"}]}); return; } joinTable(d.s,me); NET.last = Math.max(0,...(d.e||[]).map(e => e[0])); }
-  if(NET.peer && NET.peer!==hp.peer) NET.last = 0; NET.peer = hp.peer; const fresh = (d.e||[]).filter(e => Array.isArray(e) && e[0] > NET.last); if(fresh.length){ NET.last = fresh[fresh.length-1][0]; NET.queue.push(...fresh); } NET.st = d.s; NET.pq = Array.isArray(d.q) ? d.q : []; pump();
+  if(!G || G.gid!==NET.gid){ const me = d.s.N.findIndex(n => n[2]===PID); if(me < 0){ leaveOnline(); modal({title:"A partida começou sem você",sub:"A mesa estava cheia. Peça para entrar na próxima.",buttons:[{label:"Certo",value:1,cls:"main"}]}); return; } joinTable(d.s,me); NET.last = Math.max(0,...(d.e||[]).map(e => e[0])); NET.peer = hp.peer; }
+  if(NET.peer && NET.peer!==hp.peer) NET.last = 0; NET.peer = hp.peer; const fresh = (d.e||[]).filter(e => Array.isArray(e) && e[0] > NET.last); if(fresh.length){ NET.last = fresh[fresh.length-1][0]; NET.queue.push(...fresh); } NET.st = NET.raw = d.s; NET.hEp = epOf(hp); NET.hPid = d.pid; NET.hName = clip(d.h.name,12); NET.pq = Array.isArray(d.q) ? d.q : []; pump();
 }
 function joinTable(s, me){
-  G = {gid:s.g, guest:true, players:s.N.slice(0,MAXP).map((n,i) => ({name:clip(n[0],12),piece:PIECES.includes(n[1])?n[1]:"gato",color:PCOLORS[i],remote:n[2],human:true,money:s.P[i][0],pos:s.P[i][1]%N||0,jail:0,jailFree:0,bankrupt:false,delta:0,dt:0})), owners:new Array(N).fill(-1), houses:new Array(N).fill(0), mortgaged:new Array(N).fill(false), turn:0, round:s.r, over:false, level:s.lv, limit:s.L, pot:0, event:null, hist:[], lastRoll:0};
+  G = {gid:s.g, guest:true, players:s.N.slice(0,MAXP).map((n,i) => ({name:clip(n[0],12),piece:PIECES.includes(n[1])?n[1]:"gato",color:PCOLORS[i],pid:clip(n[2],16),remote:n[2]===PID?"":clip(n[2],16),human:true,money:s.P[i][0],pos:s.P[i][1]%N||0,jail:0,jailFree:0,bankrupt:false,delta:0,dt:0})), owners:new Array(N).fill(-1), houses:new Array(N).fill(0), mortgaged:new Array(N).fill(false), turn:0, round:s.r, over:false, level:s.lv, limit:s.L, pot:0, event:null, hist:[], lastRoll:0};
   viewer = me; readState(s); G.resumed = s.r > 1; enterTable();
 }
 function readState(s){
   const num = (v,d=0) => Number.isFinite(v) ? v : d; for(let i=0;i<N;i++){ const o = String(s.o)[i]; G.owners[i] = o==="-"||!G.players[+o] ? -1 : +o; G.houses[i] = Math.min(5,+String(s.h)[i]||0); G.mortgaged[i] = String(s.m)[i]==="1"; }
-  G.players.forEach((p,i) => { const q = s.P[i]||[]; if(num(q[0])!==p.money){ p.delta = num(q[0])-p.money; p.dt = Date.now(); } p.money = num(q[0]); p.pos = Math.abs(num(q[1]))%N; p.jail = num(q[2]); p.jailFree = num(q[3]); p.bankrupt = !!q[4]; p.human = !!q[5]; p.away = !!q[6]; p.loan = num(q[7]); p.sh = STOCKS.map((x,k) => num(q[8+k])); }); G.stk = STOCKS.map((x,k) => num((s.K||[])[k],100)||100); G.stp = STOCKS.map((x,k) => num((s.Kp||[])[k],100)||100); G.bo = Array.isArray(s.B) && STOCKS[s.B[0]] ? {k:s.B[0],u:s.B[1] > 0?1:-1} : null; if(s.r > G.round || !G.sk) stockHist(); G.goals = (Array.isArray(s.M)?s.M:[]).filter(m => Array.isArray(m) && Object.hasOwn(GOALS,m[0])).slice(0,3).map(m => ({k:m[0],by:G.players[m[1]]?m[1]:-1})); if(s.r > G.round) G.hist.push(G.players.map((p,i) => p.bankrupt?0:netWorth(i)));
+  G.players.forEach((p,i) => { const q = s.P[i]||[]; if(num(q[0])!==p.money){ p.delta = num(q[0])-p.money; p.dt = Date.now(); } p.money = num(q[0]); p.pos = Math.abs(num(q[1]))%N; p.jail = num(q[2]); p.jailFree = num(q[3]); p.bankrupt = !!q[4]; p.human = !!q[5]; p.away = !!q[6]; p.loan = num(q[7]); p.sh = STOCKS.map((x,k) => num(q[8+k])); p.cards = String(q[8+STOCKS.length]||"").replace(/[^ecdpno]/g,"").slice(0,HAND); }); G.box = Number.isInteger(s.bx) && BOARD[s.bx] ? s.bx : -1; G.stk = STOCKS.map((x,k) => num((s.K||[])[k],100)||100); G.stp = STOCKS.map((x,k) => num((s.Kp||[])[k],100)||100); G.bo = Array.isArray(s.B) && STOCKS[s.B[0]] ? {k:s.B[0],u:s.B[1] > 0?1:-1} : null; if(s.r > G.round || !G.sk) stockHist(); G.goals = (Array.isArray(s.M)?s.M:[]).filter(m => Array.isArray(m) && Object.hasOwn(GOALS,m[0])).slice(0,3).map(m => ({k:m[0],by:G.players[m[1]]?m[1]:-1})); if(s.r > G.round) G.hist.push(G.players.map((p,i) => p.bankrupt?0:netWorth(i)));
   G.turn = Math.min(G.players.length-1,num(s.t)); G.round = num(s.r,1); G.limit = num(s.L); G.level = LEVELS[s.lv]?s.lv:"normal"; G.pot = num(s.pot); G.event = EVENTS.some(e => e.id===s.ev) ? {id:s.ev} : null; G.lastRoll = num(s.lr); G.au = s.A && BOARD[s.A.i] ? s.A : null; G.sp = s.sp;
 }
 async function pump(){
@@ -912,19 +1019,19 @@ async function pump(){
         else if(k==="C" && a[0]!==viewer){ const c = $("cardx"); c.innerHTML = cardHTML(a[1]==="chest"?"chest":"chance",clip(a[2],160)); c.hidden = false; setTimeout(() => { c.hidden = true; },1700); } }
       const s = NET.st; NET.st = null; if(!s || G!==g) continue; readState(s); renderAll(); setTurn(); setMsg(clip(s.msg,90)); World.setTime((G.round-1)/3); if(!NET.asking) renderAuc(); if(redraw) redraw();
       if(s.ov && !G.over){ finish(clip(s.why,12)); break; } NET.pq.filter(q => q && q.to===viewer && typeof q.id==="string" && !NET.done.has(q.id)).forEach(q => { NET.done.add(q.id); askMe(q); });
-      const live = new Set(NET.pq.map(q => q.id)); if(NET.cur && !live.has(NET.cur) && !(NET.cur in NET.res)){ NET.cur = null; setActions([]); } backBtn();
+      const live = new Set(NET.pq.map(q => q.id)); if(NET.cur && !live.has(NET.cur) && !(NET.cur in NET.res)){ if(NET.curk==="ask") setActions([]); else if(NET.curk==="bid"){ NET.asking = false; renderAuc(); } else { closeAllModals(); insets(); } NET.cur = null; } backBtn();
     } }catch(e){ console.error(e); } NET.busy = false;
 }
 const setTurn = () => { const p = cur(); if($("who").dataset.k!==G.gid+G.turn+G.over){ setBanner(p,G.turn===viewer?"Sua vez":`Vez de ${p.name}`); $("who").dataset.k = G.gid+G.turn+G.over; if(G.turn===viewer){ snd("turn"); buzz(60); } World.release(); World.overview(); } };
-function backBtn(){ const p = G.players[viewer]; if(p.away && $("actions").hidden) setActions([{label:"Voltar ao jogo",cls:"main big",fn:() => { setActions([]); send("back"); }}]); }
+function backBtn(){ const p = G.players[viewer]; if(p.away && $("actions").hidden) setActions([{label:"Voltar ao jogo",cls:"main big",fn:() => { NET.bk = 0; comeBack(); }}]); }
 const cleanSide = s => okSide(s)||emptySide();
 async function askMe(q){
-  if(["buy","build","bid"].includes(q.k) && !BOARD[q.i]) return answer(q.id,q.fb); if(q.k==="offer"){ if(!G.players[q.from]) return; q = {...q,give:cleanSide(q.give),get:cleanSide(q.get)}; } NET.cur = q.id; const big = q.k!=="ask" && q.k!=="info"; if(big) NET.asking = q.k==="bid"; buzz(40); const g = G; const v = await showSpec(viewer,q); if(q.k==="bid") NET.asking = false; if(G===g) answer(q.id,v===undefined?q.fb:typeof v==="boolean"?+v:v);
+  if(["buy","build","bid"].includes(q.k) && !BOARD[q.i]) return answer(q.id,q.fb); if(q.k==="offer"){ if(!G.players[q.from]) return; q = {...q,give:cleanSide(q.give),get:cleanSide(q.get)}; } NET.cur = q.id; NET.curk = q.k; if(q.k!=="info") setTimeout(() => { if(NET.cur===q.id && !(q.id in NET.res) && isGuest()) hurry(); },(IDLE-20)*1000); const big = q.k!=="ask" && q.k!=="info"; if(big) NET.asking = q.k==="bid"; buzz(40); const g = G; const v = await showSpec(viewer,q); if(q.k==="bid") NET.asking = false; if(G===g) answer(q.id,v===undefined?q.fb:typeof v==="boolean"?+v:v);
 }
 const nextState = () => new Promise(r => { const t0 = Date.now(), f = () => Date.now()-t0 > 260 && !NET.busy || Date.now()-t0 > 2500 ? r() : setTimeout(f,60); setTimeout(f,300); });
 
 /* ---------- mesa e convite ---------- */
-function leaveOnline(keep){ NET.q.forEach(x => clearInterval(x.t)); clearTimeout(NET.lost); NET.lost = 0; Object.assign(NET,{role:"",gid:"",ring:[],q:[],seats:[],queue:[],st:null,watch:null,asking:false,cur:null,on:false,peer:"",cmds:[],res:{}}); say({h:null,s:null,e:null,q:null,join:null,c:null,r:null}); if(!keep) netClose(); }
+function leaveOnline(keep){ NET.q.forEach(x => clearInterval(x.t)); NET.lq.forEach(x => clearInterval(x.t)); Object.assign(NET,{role:"",gid:"",ring:[],q:[],seats:[],queue:[],st:null,watch:null,asking:false,cur:null,on:false,peer:"",cmds:[],res:{},lq:[],raw:null,ep:1,dead:"",hName:"",hPid:""}); say({h:null,s:null,e:null,q:null,join:null,c:null,r:null}); if(!keep) netClose(); }
 const seatRow = (s,i,tag) => `<div class="seat" style="--c:${PCOLORS[i]}"><span class="av">${face(s)}</span><b>${esc(s.name)}</b><small>${tag}</small></div>`;
 async function openOnline(){ if(!IN_CLAUDE) return openByCode();
   const me = NET.me = {name:S.slots[0].name==="Você"?"":S.slots[0].name, piece:S.slots[0].piece}; let el, box; const wait = modal({title:"Jogar online",sub:"Conectando…",dismiss:true,buttons:[{label:"Voltar",value:0}],onMount:(d,c) => { box = c; }}); let left = false; wait.then(v => { if(v!=="ok") left = true; }); const r = await netOpen(); if(left) return; box("ok");
@@ -947,22 +1054,22 @@ async function openByCode(code){
 }
 const offline = () => modal({title:"Sem conexão com a mesa",sub:"Confira a internet e tente de novo. Redes de empresa podem bloquear o jogo online; os dados móveis costumam resolver.",dismiss:true,buttons:[{label:"Jogar offline",value:0},{label:"Tentar de novo",value:1,cls:"main"}]}).then(v => { if(v) openOnline(); });
 async function joinCode(code){
-  NET.me = NET.me || {name:S.slots[0].name,piece:S.slots[0].piece}; let full = false; const host = () => others().map(p => p.presence.h).find(h => h && typeof h.g==="string" && (Array.isArray(h.seats)?h.seats:[]).some(x => x[0]===PID) && h.st!=="over") || others().map(p => p.presence.h).find(h => { if(!h || typeof h.g!=="string" || h.st==="over") return false; if(h.st==="open" && (h.seats||[]).length < MAXP-1) return true; full = true; return false; });
-  const g = await busy("Procurando a mesa",async out => { const r = await netOpen(code); if(!r) return "rede"; for(let k=0;k<75 && !out();k++){ const h = host(); if(h) return h; if(full && k > 15) return "cheia"; await sleep(200); } return ""; });
+  NET.me = NET.me || {name:S.slots[0].name,piece:S.slots[0].piece}; let full = false; const hs = () => others().map(p => p.presence.h).filter(Boolean).sort((a,b) => (b.ep||1)-(a.ep||1)), host = () => hs().find(h => h && typeof h.g==="string" && (Array.isArray(h.seats)?h.seats:[]).some(x => x[0]===PID) && h.st!=="over") || hs().find(h => { if(!h || typeof h.g!=="string" || h.st==="over") return false; if(h.st==="open" && (h.seats||[]).length < MAXP-1) return true; full = true; return false; });
+  const g = await busy("Procurando a mesa",async out => { const r = await netOpen(code); if(!r) return "rede"; for(let k=0;k<300 && !out();k++){ if(k===40) toast("Esperando quem criou a mesa voltar para o jogo…","#33546b",4000); const h = host(); if(h) return h; if(full && k > 15) return "cheia"; await sleep(200); } return ""; });
   if(g===CANCEL) return netClose(); if(g==="rede") return offline(); if(!g || g==="cheia"){ netClose(); return modal({title:g?"Mesa ocupada":"Mesa não encontrada",sub:g?"A partida já começou ou não há mais vagas.":"Confira o código e veja se quem criou a mesa está com o jogo aberto.",dismiss:true,buttons:[{label:"Voltar",value:1,cls:"main"}]}).then(() => openOnline()); }
   lsSet("magnata.mesa",JSON.stringify({c:code,t:Date.now()})); joinLobby(g.g);
 }
 const inviteHTML = `<div class="tip inv"><b>Como convidar</b><span>Toque em Compartilhar, convide pelo e-mail e peça para a pessoa abrir o link com a conta dela do Claude.</span><claude-share hidden><button class="btn sm">Compartilhar o jogo</button></claude-share></div>`;
 async function hostLobby(){
-  NET.role = "host"; NET.gid = "m"+Date.now().toString(36)+Math.random().toString(36).slice(2,5); NET.seats = []; NET.ring = []; NET.q = []; G = null; const o = {bots:4,level:S.level,cash:S.cash,limit:S.limit||30,speed:S.speed}; say({pid:PID,join:null}); flush(); let el; const seg = (k,l) => `<div class="seg">${l.map(([v,t]) => `<button data-s="${k}" data-v="${v}" aria-pressed="${String(o[k])===String(v)}">${t}</button>`).join("")}</div>`;
+  NET.role = "host"; NET.gid = "m"+Date.now().toString(36)+Math.random().toString(36).slice(2,5); NET.seats = []; NET.ring = []; NET.q = []; NET.lq = []; NET.ep = 1; G = null; if(NET.code) lsSet("magnata.mesa",JSON.stringify({c:NET.code,t:Date.now()})); const o = {bots:4,level:S.level,cash:S.cash,limit:S.limit||30,speed:S.speed}; say({pid:PID,vis:1,join:null}); flush(); let el; const seg = (k,l) => `<div class="seg">${l.map(([v,t]) => `<button data-s="${k}" data-v="${v}" aria-pressed="${String(o[k])===String(v)}">${t}</button>`).join("")}</div>`;
   const seats = () => { const b = el.querySelector("#seats"), n = NET.seats.length+1; paint(b,seatRow(NET.me,0,"Você comanda a mesa")+NET.seats.map((s,i) => seatRow(s,i+1,"Pronto")).join("")+(n < MAXP ? `<p class="desc">${o.bots > n?`${o.bots-n===1?"Um robô completa":o.bots-n+" robôs completam"} a mesa.`:"Ainda cabe mais gente, até 6 pessoas."}</p>` : "")); el.querySelector("#go").disabled = Math.max(n,o.bots) < 2; };
-  const v = await modal({title:"Sua mesa está aberta",sub:IN_CLAUDE?"Ela aparece para quem abrir o jogo e tocar em Jogar online.":"Mande o link ou passe o código. Mantenha o jogo aberto na tela.",cls:"wide",buttons:[{label:"Fechar mesa",value:0},{label:"Começar",value:"go",cls:"main",id:"go"}],body:`${IN_CLAUDE?"":codeBox()}<div id="seats"></div>${IN_CLAUDE?inviteHTML:""}<div class="opts" id="opts"></div>`,onMount:d => { el = d; if(!IN_CLAUDE) bindCode(d); const op = () => { d.querySelector("#opts").innerHTML = `<div><h4>Robôs completam a mesa</h4>${seg("bots",[[0,"Sem robôs"],[4,"Até 4"],[6,"Até 6"]])}</div><div><h4>Nível dos robôs</h4>${seg("level",Object.entries(LEVELS).map(([k,x]) => [k,x.label]))}</div><div><h4>Dinheiro inicial</h4>${seg("cash",[[1000,"1.000"],[1500,"1.500"],[2500,"2.500"]])}</div><div><h4>Duração</h4>${seg("limit",[[15,"15 rodadas"],[30,"30 rodadas"],[0,"Até falir"]])}</div>`; d.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const k = b.dataset.s; o[k] = k==="level" ? b.dataset.v : +b.dataset.v; op(); seats(); }); }; op(); NET.watch = seats; seats(); }}); NET.watch = null;
+  const v = await modal({title:"Sua mesa está aberta",sub:IN_CLAUDE?"Ela aparece para quem abrir o jogo e tocar em Jogar online.":"Mande o link ou passe o código. Depois de começar, a partida segue mesmo se você sair.",cls:"wide",buttons:[{label:"Fechar mesa",value:0},{label:"Começar",value:"go",cls:"main",id:"go"}],body:`${IN_CLAUDE?"":codeBox()}<div id="seats"></div>${IN_CLAUDE?inviteHTML:""}<div class="opts" id="opts"></div>`,onMount:d => { el = d; if(!IN_CLAUDE) bindCode(d); const op = () => { d.querySelector("#opts").innerHTML = `<div><h4>Robôs completam a mesa</h4>${seg("bots",[[0,"Sem robôs"],[4,"Até 4"],[6,"Até 6"]])}</div><div><h4>Nível dos robôs</h4>${seg("level",Object.entries(LEVELS).map(([k,x]) => [k,x.label]))}</div><div><h4>Dinheiro inicial</h4>${seg("cash",[[1000,"1.000"],[1500,"1.500"],[2500,"2.500"]])}</div><div><h4>Duração</h4>${seg("limit",[[15,"15 rodadas"],[30,"30 rodadas"],[0,"Até falir"]])}</div>`; d.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const k = b.dataset.s; o[k] = k==="level" ? b.dataset.v : +b.dataset.v; op(); seats(); }); }; op(); NET.watch = seats; seats(); }}); NET.watch = null;
   if(v!=="go"){ leaveOnline(); return openOnline(); }
   const list = [{type:"human",...NET.me},...NET.seats.map(s => ({type:"human",name:s.name,piece:s.piece,remote:s.pid}))]; for(let i=0;list.length<o.bots;i++) list.push({type:"bot",name:BOT_NAMES[i],piece:PIECES.find(x => !list.some(y => y.piece===x))}); S.level = o.level; S.cash = o.cash; S.limit = o.limit; newGame(list,NET.gid);
 }
 async function joinLobby(gid){
-  NET.role = "guest"; NET.gid = gid; NET.on = false; NET.done = new Set(); NET.last = 0; G = null; say({pid:PID,name:NET.me.name,piece:NET.me.piece,join:gid,h:null,s:null,e:null,q:null,r:null,c:null}); let el, close; const draw = () => { const p = others().find(x => x.presence.h && x.presence.h.g===gid); if(G) return; if(!p){ return; } const h = p.presence.h; paint(el.querySelector("#seats"),seatRow({piece:h.hp,name:clip(h.name,12)},0,"Comanda a mesa")+(h.seats||[]).map((s,i) => seatRow({name:clip(s[1],12),piece:s[2]},i+1,s[0]===PID?"Você":"Pronto")).join("")); };
-  const w = modal({title:"Você está na mesa",sub:"A partida começa quando o anfitrião tocar em Começar.",buttons:[{label:"Sair da mesa",value:"out"}],body:'<div id="seats"></div>',onMount:(d,c) => { el = d; close = c; NET.watch = draw; draw(); }}); guestTick(); const v = await w; NET.watch = null; if(v==="out"){ leaveOnline(); openOnline(); }
+  NET.role = "guest"; NET.gid = gid; NET.on = false; NET.done = new Set(); NET.last = 0; NET.raw = null; NET.peer = ""; G = null; say({pid:PID,vis:1,name:NET.me.name,piece:NET.me.piece,join:gid,h:null,s:null,e:null,q:null,r:null,c:null}); let el, close; const draw = () => { const p = others().find(x => x.presence.h && x.presence.h.g===gid); if(G) return; if(!p){ return; } const h = p.presence.h; paint(el.querySelector("#seats"),seatRow({piece:h.hp,name:clip(h.name,12)},0,"Comanda a mesa")+(h.seats||[]).map((s,i) => seatRow({name:clip(s[1],12),piece:s[2]},i+1,s[0]===PID?"Você":"Pronto")).join("")); };
+  const w = modal({title:"Você está na mesa",sub:"A partida começa quando quem criou a mesa tocar em Começar.",buttons:[{label:"Sair da mesa",value:"out"}],body:'<div id="seats"></div>',onMount:(d,c) => { el = d; close = c; NET.watch = draw; draw(); }}); guestTick(); const v = await w; NET.watch = null; if(v==="out"){ leaveOnline(); openOnline(); }
 }
 function bubble(idx, k){ NET.bubbles[idx] = {k,t:Date.now()}; ev("m",idx,k); renderPlayers(); setTimeout(() => { if(G) renderPlayers(); },2700); }
 function openEmotes(){ modal({title:"Mandar para a mesa",dismiss:true,cls:"slim emo",buttons:EMOTES.map((t,i) => ({label:t,value:"e"+i}))}).then(v => { if(!v) return; const k = +v.slice(1); if(isGuest()) send("m",k); else bubble(viewer,k); }); }
@@ -993,17 +1100,20 @@ const openRules = () => modal({title:"Como jogar", dismiss:true, cls:"wide rules
   <h4>Metrô e roleta</h4><p>No metrô, pague R$ 100 e desça em qualquer imóvel livre, ou siga de graça até a outra estação. Na roleta, gire e veja: dinheiro, obra grátis, habeas corpus, o pote ou a delegacia.</p>
   <h4>Banco</h4><p>Pegue empréstimo de até 40% do valor dos seus imóveis, com teto de R$ 1.000 e juros de 10% a cada passagem pela Partida. Dívida reduz o seu patrimônio.</p>
   <h4>Bolsa</h4><p>São 5 empresas com 30 ações cada, e cada uma vive de um setor: aeroportos, obras, cartões-postais, estádios e companhias. Aluguel e obra no setor fazem a ação subir. Com 10 ações ou mais, e mais que todos, você controla a empresa e ganha 25% do que gira no setor. A cada passagem pela Partida, suas ações pagam 10% do valor em dividendos. O boato da rodada acerta 3 em cada 4 vezes.</p>
+  <h4>Cartas na manga</h4><p>Você começa com uma, ganha outra ao passar pela Partida e guarda até três. Escudo e Cupom agem sozinhos. Dado viciado, PIX coletivo, Denúncia e Obra relâmpago você usa antes de rolar, uma por vez de jogar.</p>
+  <h4>Caixa surpresa</h4><p>Quando uma caixa aparece no tabuleiro, o primeiro que passar por ela leva dinheiro ou uma carta.</p>
+  <h4>Votação</h4><p>De vez em quando a mesa toda decide junta: taxar o mais rico, dividir o pote, congelar aluguéis. Empate mantém tudo como está.</p>
   <h4>Metas</h4><p>Cada partida sorteia três metas. O primeiro a cumprir cada uma ganha R$ 400.</p>
   <h4>Aluguel e obras</h4><p>O grupo de cor completo dobra o aluguel do terreno e libera obras até o nível 5, sempre por igual entre os imóveis. Sem o grupo, o limite é o nível 2.</p>
   <h4>Duelo 1x1</h4><p>Partida rápida para dois. Vocês escolhem os primeiros imóveis, decidem se andam um dado, o outro ou a soma, e têm três golpes de uso único. Vence quem completar 3 grupos, falir o rival ou tiver mais patrimônio na rodada 15.</p>
-  <h4>Negociar</h4><p>Escolha o que quer e toque em Quanto você quer? para ouvir o preço, ou monte a sua oferta. Os robôs fazem contrapropostas, mas perdem a paciência se você insistir em oferta ruim.</p>
-  <h4>Jogar online</h4><p>Crie uma mesa e convide até 5 pessoas pelo link ou pelo código. Quem cria deve manter o jogo aberto na tela. Se alguém sair, um robô assume até a pessoa voltar.</p>
+  <h4>Negociar</h4><p>Escolha o que quer e toque em Quanto você quer? para ouvir o preço, ou monte a sua oferta. Vale para qualquer imóvel com dono, de qualquer jogador, a qualquer momento, mesmo fora da sua vez: obras e hipoteca vão junto. Um toque no jogador ou na escritura já abre a proposta.</p>
+  <h4>Jogar online</h4><p>Crie uma mesa e convide até 5 pessoas pelo link ou pelo código. Depois de começar, a partida não depende de ninguém: se quem criou sair da tela, outro aparelho assume o comando. Quem sai ou demora mais de um minuto é substituído por um robô e volta ao tocar na tela.</p>
   <h4>Faltou dinheiro</h4><p>Venda obras, hipoteque por metade do preço ou negocie. Quitar a hipoteca custa 55% do preço. Sem bens suficientes, é falência.</p>
   <h4>Eventos e pote</h4><p>Cada rodada pode mudar as regras (Copa, frente fria, décimo terceiro) e trazer um plantão com reviravolta. Às vezes é você quem decide: garantir o certo ou arriscar. Imprevistos do dia a dia também mexem no caixa. Impostos e multas vão para o pote, que fica com quem parar no Feriadão.</p>
   <h4>Câmera</h4><p>Arraste para girar, use dois dedos ou a roda do mouse para aproximar e toque em qualquer casa para ver a escritura.</p>`});
 async function openMenu(){
   const live = G && !G.over, b = []; if(live) b.push({label:"Continuar", value:0, cls:"main"}); if(isGuest()) b.push({label:"Como jogar", value:"rules"},{label:"Sair da mesa", value:"title"}); else b.push({label:"Nova partida", value:"new"}, {label:"Como jogar", value:"rules"}); if(live && !isGuest()) b.push({label:"Encerrar por patrimônio", value:"end"}, {label:"Tela inicial", value:"title"});
-  const v = await modal({title:"Pausa", sub:NET.role && NET.code ? `Código da mesa: <b>${NET.code}</b>` : "", dismiss:true, cls:"slim menu", buttons:b}); if(v==="new") openSetup(); else if(v==="rules"){ await openRules(); openMenu(); } else if(v==="end"){ if(G && !G.over) finish("limit"); } else if(v==="title"){ saveGame(); G = null; if(NET.role) leaveOnline(); titleScreen(); }
+  const v = await modal({title:NET.role?"Menu":"Pausa", sub:NET.role && NET.code ? `Código da mesa: <b>${NET.code}</b>` : "", dismiss:true, cls:"slim menu", buttons:b}); if(v==="new") openSetup(); else if(v==="rules"){ await openRules(); openMenu(); } else if(v==="end"){ if(G && !G.over) finish("limit"); } else if(v==="title"){ saveGame(); G = null; if(NET.role) leaveOnline(); titleScreen(); }
 }
 function titleScreen(){ closeAllModals(); App.awake(false); document.body.classList.add("title"); $("resume").hidden = !lsGet("magnata.save"); $("play").classList.toggle("main",$("resume").hidden); World.reset(); World.setPlayers(S.slots.map((s,i) => ({piece:s.piece,color:PCOLORS[i],pos:[55,32,7,16,20,46][i]}))); World.layout([55,32,7,16,20,46].map((pos,i) => ({pos,color:PCOLORS[i]})),-1,true); World.demo(PCOLORS); insets(); World.setMenu(true); }
 
@@ -1026,4 +1136,4 @@ function openLink(){ const q = new URLSearchParams(location.search), m = Link.cl
   try{ await World.init($("world"),{board:BOARD, colors:COLORS, onTile:i => { if(G && !modalOpen()) showDeed(i); }, onFrame:trackFloats}); }catch(e){ console.error(e); $("boot").textContent = "Este aparelho não conseguiu abrir o 3D. Tente em outro navegador."; return; }
   f.then(() => World.redrawBoard()); titleScreen(); $("boot").remove(); openLink();
 })();
-if(location.hash==="#teste") window.MG = {get G(){ return G; }, set S(v){ S = v; }, get S(){ return S; }, newGame, openBank, tradeStock, boss, market, botBank, STOCKS, shareVal, dividend, netWorth, metroStop, roulette, loadGame, openDuel, duelStart, World, NET, set quick(v){ QUICK = v; }, evalOffer, findTrade, counter, cashFor, posVal, openTrade, propose, finish, rollEvent, TWISTS, EVENTS, DAILY, news, auction, buy, renderAll, buildHouse, drawCard, get floats(){ return floats; }};
+if(location.hash==="#teste") window.MG = {get G(){ return G; }, set S(v){ S = v; }, get S(){ return S; }, newGame, openBank, tradeStock, boss, market, botBank, STOCKS, shareVal, dividend, netWorth, metroStop, roulette, loadGame, openDuel, duelStart, World, NET, set quick(v){ QUICK = v; }, evalOffer, findTrade, counter, cashFor, posVal, openTrade, propose, finish, rollEvent, TWISTS, EVENTS, DAILY, news, POWER, usePower, giveCard, dropBox, showDeed, showSpec, dlg, tradeValid, auction, buy, renderAll, buildHouse, drawCard, get floats(){ return floats; }};
